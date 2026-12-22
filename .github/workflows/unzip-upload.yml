@@ -1,0 +1,42 @@
+name: Unzip uploaded zip
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "*.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip into the repository
+        run: |
+          set -e
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then echo "no zip at the repo root"; exit 0; fi
+          for z in "${zips[@]}"; do
+            tmp="$(mktemp -d)"
+            unzip -q "$z" -d "$tmp"
+            entries=("$tmp"/*)
+            if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then src="${entries[0]}"; else src="$tmp"; fi
+            rm -rf "$src/.github" "$src/__MACOSX"
+            cp -a "$src"/. .
+            git rm -q --cached -- "$z" 2>/dev/null || true
+            rm -f -- "$z"
+          done
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && echo "nothing to commit" && exit 0
+          git commit -m "Add project files from uploaded zip"
+          git push

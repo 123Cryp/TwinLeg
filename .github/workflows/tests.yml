@@ -1,0 +1,35 @@
+name: Offline test suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Deploy files are current
+        run: python3 tools/make_deploy.py --check
+
+      - name: Tests on contract.py
+        run: python3 -I -m unittest discover -s tests
+
+      - name: Tests on contract_deploy.py
+        env:
+          TL_CONTRACT: ${{ github.workspace }}/contract_deploy.py
+        run: python3 -I -m unittest discover -s tests
+
+      - name: Tests on contract_testnet_deploy.py
+        env:
+          TL_CONTRACT: ${{ github.workspace }}/contract_testnet_deploy.py
+        run: python3 -I -m unittest discover -s tests

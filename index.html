@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>TwinLeg - two-leg cross-chain swap disputes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#F6F6F4;--surface:#FFFFFF;--border:#E3E3DF;--text:#1B1C1F;--text2:#5C5E66;--text3:#6F7179;
+  --sig:#4338CA;--sig-soft:#EEEDFB;--sig-text:#FFFFFF;
+  --ok:#1F7A4D;--ok-soft:#E6F3EC;--warn:#9A6700;--warn-soft:#FBF1DC;--bad:#B42318;--bad-soft:#FBE9E7;--info:#1F5FAE;--info-soft:#E5EFFA;
+  --shadow:0 1px 2px rgba(0,0,0,.06),0 4px 12px rgba(0,0,0,.04);
+}
+:root[data-theme="dark"]{
+  --bg:#121315;--surface:#1A1B1E;--border:#2B2C31;--text:#ECECEE;--text2:#A4A6AD;--text3:#8D8F97;
+  --sig:#9CA3FF;--sig-soft:#25264A;--sig-text:#14153A;
+  --ok:#4CC38A;--ok-soft:#14261D;--warn:#E5A23C;--warn-soft:#2B2210;--bad:#F97066;--bad-soft:#2E1816;--info:#6AA8F0;--info-soft:#14212F;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 12px rgba(0,0,0,.25);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121315;--surface:#1A1B1E;--border:#2B2C31;--text:#ECECEE;--text2:#A4A6AD;--text3:#8D8F97;
+    --sig:#9CA3FF;--sig-soft:#25264A;--sig-text:#14153A;
+    --ok:#4CC38A;--ok-soft:#14261D;--warn:#E5A23C;--warn-soft:#2B2210;--bad:#F97066;--bad-soft:#2E1816;--info:#6AA8F0;--info-soft:#14212F;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 12px rgba(0,0,0,.25);
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:400 15px/1.5 "Public Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:anywhere}
+a{color:inherit;text-decoration:none}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.01em}
+h1{font-size:clamp(26px,5vw,36px);line-height:1.15}
+h2{font-size:20px}h3{font-size:16px}
+p{margin:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.muted{color:var(--text2)}.faint{color:var(--text3);font-size:13px}
+svg{display:block}
+.shell{display:flex;min-height:100vh}
+.side{display:none}
+.main{flex:1;min-width:0;padding-bottom:84px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--border)}
+.top .wrap{display:flex;align-items:center;gap:8px;height:56px}
+.logo{display:flex;align-items:center;gap:8px;font-weight:600;font-size:17px;margin-right:auto}
+.logo svg{width:28px;height:28px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 16px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:500 14px/1 inherit;font-family:inherit;cursor:pointer}
+.btn:hover{border-color:var(--sig)}
+.btn.primary{background:var(--sig);border-color:var(--sig);color:var(--sig-text)}
+.btn.danger{color:var(--bad)}
+.btn.sm{min-height:36px;padding:0 12px}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.icon-btn{width:40px;padding:0}
+.pill-wallet{max-width:170px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--text3)}
+.dot.on{background:var(--ok)}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--surface);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);padding-bottom:env(safe-area-inset-bottom)}
+.tabbar a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;font-size:12px;font-weight:500;color:var(--text2)}
+.tabbar svg,.side svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabbar a.active,.side a.active{color:var(--text)}
+.tabbar a.active svg,.side a.active svg{stroke:var(--sig)}
+.page{padding:20px 0 32px;display:grid;gap:20px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:16px}
+.card.edge{box-shadow:inset 0 3px 0 var(--edge,var(--border)),var(--shadow);padding-top:19px}
+.edge-ok{--edge:var(--ok)}.edge-warn{--edge:var(--warn)}.edge-bad{--edge:var(--bad)}.edge-info{--edge:var(--info)}.edge-neutral{--edge:var(--text3)}.edge-sig{--edge:var(--sig)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.stack{display:grid;gap:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:500;background:var(--bg);border:1px solid var(--border);color:var(--text2);white-space:nowrap}
+.chip:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.chip.ok{color:var(--ok);background:var(--ok-soft);border-color:transparent}
+.chip.warn{color:var(--warn);background:var(--warn-soft);border-color:transparent}
+.chip.bad{color:var(--bad);background:var(--bad-soft);border-color:transparent}
+.chip.info{color:var(--info);background:var(--info-soft);border-color:transparent}
+.hero{display:grid;gap:16px;align-items:center}
+.livepill{display:inline-flex;align-items:center;gap:8px;min-height:28px;padding:2px 12px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font-size:12px;font-weight:500;color:var(--text2);width:max-content}
+.lede{color:var(--text2);max-width:52ch}
+.cta{display:flex;gap:8px;flex-wrap:wrap}
+.hero-art{width:96px;height:96px;justify-self:start;animation:rise .6s ease-out both}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.hero-art{animation:none}}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat .n{font-size:24px;font-weight:600}
+.sub{font-size:12px;font-weight:500}
+.sub.ok{color:var(--ok)}.sub.warn{color:var(--warn)}.sub.info{color:var(--info)}.sub.neutral{color:var(--text3)}
+.grid3{display:grid;gap:12px}
+.role{display:flex;align-items:center;gap:12px;cursor:pointer;min-height:72px}
+.role:hover{border-color:var(--sig)}
+.tile{flex:none;width:48px;height:48px;border-radius:12px;background:var(--sig-soft);display:grid;place-items:center}
+.tile svg{width:30px;height:30px;fill:none;stroke:var(--sig);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.role .t{flex:1;min-width:0}
+.role .arrow{color:var(--text3)}
+.sentence{display:flex;flex-wrap:wrap;gap:8px;align-items:center;line-height:2.1}
+.cc{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);font:500 14px/1 inherit;font-family:inherit;color:var(--text);cursor:pointer}
+.cc.sel{border-color:var(--sig);background:var(--sig-soft);color:var(--sig)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.note{font-size:13px;color:var(--text2);background:var(--info-soft);border-radius:8px;padding:8px 12px}
+.steps{display:grid;gap:16px}
+.step .num{width:28px;height:28px;border-radius:50%;background:var(--sig-soft);color:var(--sig);display:grid;place-items:center;font-weight:600;font-size:13px;margin-bottom:8px}
+details.how summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between;align-items:center;min-height:36px}
+details.how summary::-webkit-details-marker{display:none}
+.feed{display:grid;gap:0}
+.feed a{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border);min-height:48px}
+.feed a:first-child{border-top:0}
+.feed .ago{margin-left:auto;font-size:12px;color:var(--text3);white-space:nowrap}
+.bal{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px}
+.list{display:grid;gap:12px}
+.card.link{display:block}
+.card.link:hover{border-color:var(--sig)}
+.amt{font-size:18px;font-weight:600}
+.sec{font-size:13px;color:var(--text2)}
+label{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--text2)}
+input,select,textarea{font:400 15px/1.3 inherit;font-family:inherit;min-height:40px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);padding:8px 12px;width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--sig);outline-offset:1px}
+textarea{min-height:88px;resize:vertical}
+.fields{display:grid;gap:12px}
+.two{display:grid;gap:12px}
+.legbox{border:1px solid var(--border);border-radius:12px;padding:12px;display:grid;gap:12px}
+.legbox>h3{display:flex;align-items:center;gap:8px}
+.tracker{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-size:12px;color:var(--text3)}
+.tracker div{display:grid;gap:4px;justify-items:center;text-align:center}
+.tracker i{width:100%;height:4px;border-radius:2px;background:var(--border)}
+.tracker .done{color:var(--text)}.tracker .done i{background:var(--sig)}
+.tracker .cur{color:var(--sig)}.tracker .cur i{background:var(--sig);opacity:.5}
+.msg{border-radius:8px;padding:10px 12px;font-size:14px;border:1px solid var(--border);display:grid;gap:8px}
+.msg.ok{background:var(--ok-soft);border-color:transparent;color:var(--ok)}
+.msg.warn{background:var(--warn-soft);border-color:transparent;color:var(--warn)}
+.msg.bad{background:var(--bad-soft);border-color:transparent;color:var(--bad)}
+.msg.info{background:var(--info-soft);border-color:transparent;color:var(--info)}
+.msg b{font-weight:600}
+.kv{display:grid;gap:4px;font-size:14px}
+.kv div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding:6px 0}
+.kv div:first-child{border-top:0}
+.kv span:first-child{color:var(--text2)}
+.kv span:last-child{text-align:right}
+.empty{text-align:center;color:var(--text2);padding:24px 8px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--sig);border-radius:50%;animation:sp .8s linear infinite;margin-right:8px;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.sheet{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center}
+.sheet[hidden]{display:none}
+.sheet .panel{background:var(--surface);width:100%;max-width:480px;border-radius:16px 16px 0 0;padding:16px;display:grid;gap:12px;max-height:90vh;overflow:auto}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:60;background:var(--text);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;max-width:90vw}
+.toast[hidden]{display:none}
+.outcome{display:grid;gap:8px}
+.hide-phone{display:none}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th,.table td{text-align:left;padding:10px 8px;border-top:1px solid var(--border)}
+.table th{font-weight:500;color:var(--text2);font-size:12px;border-top:0}
+@media (min-width:720px){
+  .grid3{grid-template-columns:repeat(3,1fr)}
+  .two{grid-template-columns:1fr 1fr}
+  .stats{grid-template-columns:repeat(4,1fr)}
+  .steps{grid-template-columns:repeat(4,1fr)}
+  .hero{grid-template-columns:1fr 160px}
+  .hero-art{width:96px;height:96px;justify-self:end}
+  .sheet{align-items:center}.sheet .panel{border-radius:16px}
+}
+@media (min-width:1024px){
+  .tabbar{display:none}
+  .side{display:flex;flex-direction:column;gap:4px;width:220px;flex:none;padding:16px 12px;border-right:1px solid var(--border);position:sticky;top:0;height:100vh;background:var(--surface)}
+  .side a{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:8px;font-weight:500;color:var(--text2);border:1px solid transparent}
+  .side a.active{border-color:var(--border)}
+  .side .logo{margin:4px 0 16px;padding:0 4px}
+  .main{padding-bottom:32px}
+  .top .logo{display:none}
+  .hide-phone{display:block}.only-phone{display:none}
+  .toast{bottom:24px}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="side" id="side" aria-label="Main"></nav>
+  <div class="main">
+    <header class="top"><div class="wrap">
+      <a class="logo" href="#/"><svg viewBox="0 0 32 32" fill="none" stroke="var(--sig)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="16" r="6"/><circle cx="22" cy="16" r="6"/><path d="M10 16h12"/></svg>TwinLeg</a>
+      <button class="btn icon-btn" id="themeBtn" aria-label="Toggle light or dark theme"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+      <button class="btn pill-wallet" id="walletBtn"><span class="dot" id="walletDot"></span><span id="walletText">Connect</span></button>
+    </div></header>
+    <main class="wrap"><div class="page" id="view"></div></main>
+  </div>
+</div>
+<nav class="tabbar" id="tabbar" aria-label="Main"></nav>
+
+<div class="sheet" id="walletSheet" hidden><div class="panel" role="dialog" aria-label="Wallet and contract">
+  <div class="row"><h2>Wallet</h2><button class="btn sm" id="sheetClose">Close</button></div>
+  <div class="stack">
+    <button class="btn primary" id="connInjected">Browser wallet</button>
+    <button class="btn" id="connTest">Test session (throwaway account)</button>
+    <label>Private key (test accounts only)<input id="pkInput" type="password" autocomplete="off" placeholder="0x..."></label>
+    <button class="btn" id="connKey">Use private key</button>
+    <button class="btn danger" id="connOff" hidden>Disconnect</button>
+  </div>
+  <div class="stack">
+    <h3>Contract</h3>
+    <label>Contract address<input id="addrInput" placeholder="0x..." autocomplete="off"></label>
+    <button class="btn" id="addrSave">Save contract address</button>
+    <p class="faint">You can also open this page with <span class="mono">?contract=0x...</span></p>
+  </div>
+  <div id="sheetMsg"></div>
+</div></div>
+
+<div class="sheet" id="confirmSheet" hidden><div class="panel" role="dialog" aria-label="Confirm">
+  <h2 id="cfTitle"></h2><div class="kv" id="cfBody"></div>
+  <div class="note">Test network: GEN on GenLayer Studio has no real value.</div>
+  <div class="row"><button class="btn" id="cfNo">Cancel</button><button class="btn primary" id="cfYes">Confirm</button></div>
+</div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script type="module">
+import { createClient, createAccount } from "https://esm.sh/genlayer-js@latest";
+import { studionet } from "https://esm.sh/genlayer-js@latest/chains";
+
+const DEFAULT_CONTRACT_ADDRESS = "";
+const OUTCOMES = {
+  COMPLETED: ["Completed", "ok", "Both legs paid on time. Both stakes go back."],
+  PARTIAL_A_LATE: ["A paid late", "warn", "Both legs paid, A after its deadline. A pays the late penalty to B."],
+  PARTIAL_B_LATE: ["B paid late", "warn", "Both legs paid, B after its deadline. B pays the late penalty to A."],
+  PARTIAL_BOTH_LATE: ["Both late", "warn", "Both legs paid after their deadlines. Penalties cancel; both stakes go back."],
+  BREACHED_A: ["A breached", "bad", "B paid, A did not. B takes both stakes."],
+  BREACHED_B: ["B breached", "bad", "A paid, B did not. A takes both stakes."],
+  UNDETERMINED: ["Undetermined", "info", "Neither leg was proven. Both stakes go back."]
+};
+const STATUS = {
+  created: ["Waiting for party B", "info"], open: ["Awaiting evidence", "info"], evidence_locked: ["Evidence locked", "warn"],
+  tier1_resolved: ["Outcome issued", "warn"], appeal_filed: ["Appeal filed", "warn"], appealed: ["Jury voting", "warn"],
+  finalized: ["Finalized", "ok"], cancelled: ["Cancelled", "neutral"]
+};
+const WEI = 10n ** 18n;
+
+const $ = (id) => document.getElementById(id);
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.appendChild(typeof kid === "string" || typeof kid === "number" ? document.createTextNode(String(kid)) : kid);
+  }
+  return el;
+}
+const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "-");
+const same = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+function svg(paths, extra) {
+  const ns = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(ns, "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  for (const [k, v] of Object.entries(extra || {})) s.setAttribute(k, v);
+  s.innerHTML = paths;
+  return s;
+}
+function ago(iso) {
+  const t = new Date(iso).getTime();
+  if (!t) return "";
+  const s = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  return Math.floor(s / 86400) + " d ago";
+}
+const fmtTime = (iso) => { try { return new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); } catch (e) { return String(iso); } };
+
+/* ---------- units ---------- */
+function parseUnits(text, decimals) {
+  const t = String(text).trim();
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  const [w, f = ""] = t.split(".");
+  if (f.length > decimals) return null;
+  return (BigInt(w) * 10n ** BigInt(decimals) + BigInt((f + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
+}
+function formatUnits(raw, decimals) {
+  let v;
+  try { v = BigInt(raw); } catch (e) { return String(raw); }
+  const base = 10n ** BigInt(decimals);
+  const frac = (v % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac ? `${v / base}.${frac}` : String(v / base);
+}
+const gen = (w) => formatUnits(w, 18);
+const legAmount = (leg) => `${formatUnits(leg.amount, leg.decimals)} ${leg.symbol}`;
+function bondFor(stake) {
+  let b = BigInt(stake) * 2000n / 10000n;
+  if (b < 10n ** 15n) b = 10n ** 15n;
+  return b;
+}
+
+/* ---------- contract + wallet state ---------- */
+let contract = (new URLSearchParams(location.search).get("contract") || store.get("tl_contract") || DEFAULT_CONTRACT_ADDRESS || "").trim();
+if (!/^0x[0-9a-fA-F]{40}$/.test(contract)) contract = "";
+const readClient = createClient({ chain: studionet });
+let client = null, account = null, injected = false;
+const hexChain = () => "0x" + Number(studionet.id).toString(16);
+
+async function ensureChain() {
+  if (!injected || !window.ethereum) return;
+  const cur = await window.ethereum.request({ method: "eth_chainId" });
+  if (String(cur).toLowerCase() === hexChain()) return;
+  try {
+    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hexChain() }] });
+  } catch (e) {
+    await window.ethereum.request({ method: "wallet_addEthereumChain", params: [{
+      chainId: hexChain(), chainName: studionet.name || "GenLayer Studio",
+      nativeCurrency: studionet.nativeCurrency || { name: "GEN", symbol: "GEN", decimals: 18 },
+      rpcUrls: studionet.rpcUrls?.default?.http || [] }] });
+  }
+}
+async function balanceOf(addr) {
+  try {
+    if (injected && window.ethereum) return BigInt(await window.ethereum.request({ method: "eth_getBalance", params: [addr, "latest"] }));
+    const r = await readClient.request({ method: "eth_getBalance", params: [addr, "latest"] });
+    return BigInt(r);
+  } catch (e) { return null; }
+}
+function setWallet(label) {
+  $("walletDot").classList.toggle("on", !!client);
+  $("walletText").textContent = label || "Connect";
+  $("connOff").hidden = !client;
+}
+async function connectInjected() {
+  if (!window.ethereum) return sheetMsg("bad", "No browser wallet found here. Open this page in your wallet app's browser, or use a test session.");
+  try {
+    const accts = await window.ethereum.request({ method: "eth_requestAccounts" });
+    account = accts[0]; injected = true;
+    client = createClient({ chain: studionet, account });
+    try { await ensureChain(); } catch (e) { sheetMsg("warn", "Connected, but the wallet could not switch to GenLayer Studio. Use Switch network when a transaction asks."); }
+    setWallet(short(account)); closeSheet(); route();
+  } catch (e) { sheetMsg("bad", "The wallet connection was rejected or failed."); }
+}
+function connectKey() {
+  let pk = $("pkInput").value.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(pk)) pk = "0x" + pk;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) return sheetMsg("bad", "That is not a valid private key: 64 hex characters, optionally starting with 0x.");
+  try {
+    const a = createAccount(pk);
+    account = a.address; injected = false;
+    client = createClient({ chain: studionet, account: a });
+    setWallet(short(account)); closeSheet(); route();
+  } catch (e) { sheetMsg("bad", "Could not use this key."); }
+}
+function connectTest() {
+  const a = createAccount();
+  account = a.address ?? a; injected = false;
+  client = createClient({ chain: studionet, account: a });
+  setWallet("Test " + short(account)); closeSheet(); route();
+}
+function disconnect() { client = null; account = null; injected = false; setWallet(""); closeSheet(); route(); }
+function sheetMsg(kind, text) { clear($("sheetMsg")).appendChild(h("div", { class: "msg " + kind, text })); }
+function openSheet() { $("addrInput").value = contract; clear($("sheetMsg")); $("walletSheet").hidden = false; }
+function closeSheet() { $("walletSheet").hidden = true; $("pkInput").value = ""; }
+$("walletBtn").onclick = openSheet; $("sheetClose").onclick = closeSheet;
+$("walletSheet").addEventListener("click", (e) => { if (e.target === $("walletSheet")) closeSheet(); });
+$("connInjected").onclick = connectInjected; $("connKey").onclick = connectKey; $("connTest").onclick = connectTest; $("connOff").onclick = disconnect;
+$("addrSave").onclick = () => {
+  const v = $("addrInput").value.trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(v)) return sheetMsg("bad", "That is not a contract address: expected 0x and 40 hex characters.");
+  contract = v; store.set("tl_contract", v); closeSheet(); route();
+};
+$("themeBtn").onclick = () => {
+  const cur = document.documentElement.getAttribute("data-theme") ||
+    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next); store.set("tl_theme", next);
+};
+if (store.get("tl_theme")) document.documentElement.setAttribute("data-theme", store.get("tl_theme"));
+
+function toast(text) {
+  const t = $("toast"); t.textContent = text; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 2600);
+}
+function copyBtn(text) {
+  return h("button", { class: "btn sm", "aria-label": "Copy", onclick: async () => {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { toast("Copy failed"); }
+  } }, "Copy");
+}
+function addr(a) {
+  return h("span", { class: "row", style: "gap:6px;justify-content:flex-start" },
+    h("span", { class: "mono", text: short(a) }), copyBtn(a),
+    h("a", { class: "btn sm", href: "https://explorer-studio.genlayer.com/address/" + a, target: "_blank", rel: "noopener" }, "Explorer"));
+}
+
+/* ---------- reads ---------- */
+async function read(fn, args = []) { return readClient.readContract({ address: contract, functionName: fn, args }); }
+async function readJson(fn, args = []) { const r = await read(fn, args); return typeof r === "string" ? JSON.parse(r) : r; }
+function unwrap(receipt) {
+  let v = receipt?.consensus_data?.leader_receipt?.[0]?.result?.payload?.readable;
+  if (v === undefined) return null;
+  for (let i = 0; i < 3 && typeof v === "string"; i++) {
+    const t = v.trim();
+    if (!(t.startsWith("{") || t.startsWith("[") || t.startsWith('"'))) break;
+    try { v = JSON.parse(v); } catch (e) { break; }
+  }
+  return v;
+}
+
+/* ---------- confirm dialog ---------- */
+function confirmDialog(title, rows) {
+  return new Promise((resolve) => {
+    $("cfTitle").textContent = title;
+    const body = clear($("cfBody"));
+    for (const [k, v] of rows) body.appendChild(h("div", null, h("span", { text: k }), h("span", { text: v })));
+    $("confirmSheet").hidden = false;
+    const done = (v) => { $("confirmSheet").hidden = true; resolve(v); };
+    $("cfYes").onclick = () => done(true); $("cfNo").onclick = () => done(false);
+  });
+}
+
+/* ---------- transactions ---------- */
+const STAGES = ["Signature", "Submitted", "Accepted", "Finalized"];
+function tracker(el, stage) {
+  clear(el);
+  const t = h("div", { class: "tracker" });
+  STAGES.forEach((s, i) => t.appendChild(h("div", { class: i < stage ? "done" : i === stage ? "cur" : "" }, h("i"), s)));
+  el.appendChild(t);
+}
+function classify(e) {
+  const m = String(e?.message || e || "");
+  if (e?.code === 4001 || /reject|denied|declin|cancel/i.test(m)) return "rejected";
+  if (/chain|network/i.test(m)) return "network";
+  if (/insufficient|funds/i.test(m)) return "funds";
+  return "other";
+}
+let busy = false;
+async function sendTx(box, label, fn, args, valueWei, opts = {}) {
+  if (busy) return null;
+  clear(box);
+  if (!client) { openSheet(); box.appendChild(h("div", { class: "msg info", text: "Connect a wallet first." })); return null; }
+  if (!contract) { openSheet(); box.appendChild(h("div", { class: "msg info", text: "Set the contract address first." })); return null; }
+  if (valueWei && valueWei > 0n) {
+    const bal = await balanceOf(account);
+    if (bal !== null && bal < valueWei) {
+      box.appendChild(h("div", { class: "msg warn" }, h("b", { text: "Not enough GEN" }),
+        h("span", { text: `This needs ${gen(valueWei)} GEN plus fees, and the wallet holds ${gen(bal)} GEN.` })));
+      return null;
+    }
+  }
+  if (opts.confirm) {
+    const ok = await confirmDialog(opts.confirm.title, opts.confirm.rows);
+    if (!ok) return null;
+  }
+  busy = true; document.querySelectorAll("button[data-lock]").forEach((b) => (b.disabled = true));
+  const prog = h("div", { class: "stack" }); box.appendChild(prog);
+  const trk = h("div"); prog.appendChild(trk); tracker(trk, 0);
+  prog.appendChild(h("p", { class: "faint", text: `${label}: confirm in your wallet.` }));
+  try {
+    await ensureChain();
+    const hash = await client.writeContract({ address: contract, functionName: fn, args, value: valueWei ?? 0n });
+    tracker(trk, 1);
+    let receipt = await client.waitForTransactionReceipt({ hash, status: "ACCEPTED", interval: 3000, retries: 60 });
+    tracker(trk, 2);
+    receipt = await client.waitForTransactionReceipt({ hash, status: "FINALIZED", interval: 4000, retries: 60 });
+    tracker(trk, 4);
+    clear(prog);
+    const failed = receipt?.consensus_data?.leader_receipt?.[0]?.execution_result === "ERROR";
+    if (failed) {
+      box.appendChild(h("div", { class: "msg bad" }, h("b", { text: "The contract refused this call" }),
+        h("span", { text: "Check the status, the time windows and who is calling, then try again." })));
+      return null;
+    }
+    const result = unwrap(receipt);
+    if (result && typeof result === "object" && result.ok === false) {
+      box.appendChild(h("div", { class: "msg warn" }, h("b", { text: "Refused, value returned" }),
+        h("span", { text: String(result.error || "") }),
+        h("span", { text: `${gen(result.refunded || "0")} GEN was credited back to your balance. Withdraw it on the Balance tab.` })));
+      return null;
+    }
+    box.appendChild(h("div", { class: "msg ok" }, h("b", { text: "Done" }), h("span", { class: "mono", text: "Tx " + short(hash) })));
+    toast(label + " finalized");
+    return result === null ? true : result;
+  } catch (e) {
+    clear(prog);
+    const k = classify(e);
+    if (k === "rejected") box.appendChild(h("div", { class: "msg info" }, h("b", { text: "Cancelled in the wallet" }), h("span", { text: "Nothing was sent." })));
+    else if (k === "network") box.appendChild(h("div", { class: "msg warn" }, h("b", { text: "Wrong network" }),
+      h("span", { text: "The wallet must be on GenLayer Studio." }),
+      h("button", { class: "btn sm", onclick: async () => { try { await ensureChain(); toast("Switched"); } catch (x) { toast("Switch failed"); } } }, "Switch network")));
+    else if (k === "funds") box.appendChild(h("div", { class: "msg warn" }, h("b", { text: "Not enough GEN" }), h("span", { text: "Top up the wallet and try again." })));
+    else box.appendChild(h("div", { class: "msg bad" }, h("b", { text: "The transaction failed" }), h("span", { text: String(e?.message || e).slice(0, 200) })));
+    return null;
+  } finally {
+    busy = false; document.querySelectorAll("button[data-lock]").forEach((b) => (b.disabled = false));
+  }
+}
+function actionBtn(text, onclick, kind) {
+  return h("button", { class: "btn " + (kind || ""), "data-lock": "1", onclick }, text);
+}
+
+/* ---------- shared views ---------- */
+const ICONS = {
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+  create: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  jury: '<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>',
+  balance: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/>'
+};
+const TABS = [["home", "Explore", "#/"], ["create", "New swap", "#/create"], ["jury", "Jury", "#/jury"], ["balance", "Balance", "#/balance"]];
+function buildNav() {
+  const side = clear($("side")), bar = clear($("tabbar"));
+  side.appendChild(h("a", { class: "logo", href: "#/" }, "TwinLeg"));
+  for (const [id, label, href] of TABS) {
+    for (const host of [side, bar]) host.appendChild(h("a", { href, "data-tab": id }, svg(ICONS[id]), label));
+  }
+}
+function markNav(tab) {
+  document.querySelectorAll("[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
+}
+function tradeCard(t) {
+  const fin = t.final_outcome || t.tier1_outcome;
+  const st = STATUS[t.status] || [t.status, "info"];
+  const o = fin ? OUTCOMES[fin] : null;
+  const tone = t.status === "finalized" && o ? o[1] : st[1];
+  const label = t.status === "finalized" && o ? o[0] : st[0];
+  const chipKind = tone === "neutral" ? "" : tone;
+  return h("a", { class: `card link edge edge-${tone}`, href: `#/trade/${t.trade_id}` },
+    h("div", { class: "row" }, h("h3", { text: `${t.legs.a.symbol} for ${t.legs.b.symbol}` }), h("span", { class: "chip " + chipKind, text: label })),
+    h("div", { class: "amt", text: `${legAmount(t.legs.a)}  ↔  ${legAmount(t.legs.b)}` }),
+    h("div", { class: "sec", text: [`${short(t.party_a)} and ${short(t.party_b)}`, `${gen(t.stake_amount)} GEN each`, `${t.legs.a.chain} / ${t.legs.b.chain}`].join(" · ") }));
+}
+function needContract(view) {
+  if (contract) return false;
+  view.appendChild(h("div", { class: "card stack" }, h("h2", { text: "Set the contract" }),
+    h("p", { class: "muted", text: "Enter the TwinLeg contract address to load swaps." }),
+    h("button", { class: "btn primary", onclick: openSheet }, "Set contract address")));
+  return true;
+}
+
+/* ---------- Home ---------- */
+const draft = { stake: "5", amtA: "0.001", symA: "ETH", amtB: "0.0005", symB: "BTC", dl: 24 };
+function heroArt() {
+  return svg('<circle cx="6.5" cy="12" r="4.2" fill="none" stroke="var(--sig)" stroke-width="1.6"/><circle cx="17.5" cy="12" r="4.2" fill="none" stroke="var(--sig)" stroke-width="1.6"/><path d="M10.7 12h2.6" stroke="var(--sig)" stroke-width="1.6" stroke-linecap="round"/><path d="M5 12.2l1.2 1.3 2-2.6M16 12.2l1.2 1.3 2-2.6" fill="none" stroke="var(--ok)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>', { class: "hero-art", viewBox: "0 0 24 24", "aria-hidden": "true" });
+}
+const roleSvg = {
+  a: '<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 9l3 3-3 3"/>',
+  b: '<circle cx="16" cy="12" r="4"/><path d="M12 12H3M6 9l-3 3 3 3"/>',
+  j: '<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/>'
+};
+function roleCard(kind, title, text, href) {
+  return h("a", { class: "card role", href }, h("div", { class: "tile" }, svg(roleSvg[kind])),
+    h("div", { class: "t" }, h("h3", { text: title }), h("div", { class: "sec", text })), h("span", { class: "arrow", text: "›" }));
+}
+function chipRow(options, current, set, fmt) {
+  const w = h("span", { class: "chips" });
+  for (const o of options) w.appendChild(h("button", { class: "cc" + (String(o) === String(current) ? " sel" : ""), onclick: () => { set(o); renderHome(); } }, fmt ? fmt(o) : String(o)));
+  return w;
+}
+async function renderHome() {
+  const v = clear($("view"));
+  markNav("home");
+  const stats = h("div", { class: "stats" });
+  const feed = h("div", { class: "card" });
+  const latest = h("div", { class: "list" });
+  v.appendChild(h("section", { class: "hero" },
+    h("div", { class: "stack" },
+      h("span", { class: "livepill" }, h("span", { class: "dot on" }), "GenLayer Studio · live"),
+      h("h1", { text: "Swap across two chains. Prove each leg." }),
+      h("p", { class: "lede", text: "Both payments are written down up front. Each one is checked in code against explorer records, and a staked jury settles the rest." }),
+      h("div", { class: "cta" }, h("a", { class: "btn primary", href: "#/create" }, "Start a swap"), h("a", { class: "btn", href: "#/jury" }, "Become a juror"))),
+    heroArt()));
+  if (needContract(v)) return;
+  v.appendChild(stats);
+  v.appendChild(h("section", { class: "stack" }, h("h2", { text: "Core action" }), coreAction()));
+  v.appendChild(feed);
+  v.appendChild(h("section", { class: "stack" }, h("h2", { text: "Choose your role" }), h("div", { class: "grid3" },
+    roleCard("a", "I send first", "Create a swap and stake against your own leg", "#/create"),
+    roleCard("b", "I match a swap", "Open a swap addressed to you and match the stake", "#/"),
+    roleCard("j", "I judge disputes", "Stake GEN, vote on appeals, earn from forfeited bonds", "#/jury"))));
+  v.appendChild(h("details", { class: "how card", open: matchMedia("(min-width:720px)").matches ? "" : null },
+    h("summary", null, "How it works", h("span", { class: "muted", text: "+" })),
+    h("div", { class: "steps", style: "margin-top:12px" },
+      ...[["Anchor", "Both legs are recorded at creation: chain, recipient, token, exact amount and deadline."],
+          ["Pay", "Each party pays on its own chain and submits explorer links."],
+          ["Prove", "Validators read the records and derive each leg in code. Both must agree exactly."],
+          ["Settle", "On-time pays out at once. A bad outcome can be appealed to a staked jury."]].map(([a, b], i) =>
+        h("div", { class: "step" }, h("div", { class: "num", text: String(i + 1) }), h("h3", { text: a }), h("div", { class: "sec", text: b }))))));
+  v.appendChild(h("section", { class: "stack" }, h("div", { class: "row" }, h("h2", { text: "Latest swaps" }), h("button", { class: "btn sm", onclick: renderHome }, "Refresh")), latest));
+  latest.appendChild(h("div", { class: "empty" }, h("span", { class: "spin" }), "Loading"));
+  try {
+    const [s, acct, page] = await Promise.all([readJson("get_stats"), readJson("get_accounting"), readJson("get_trades_page", [0, 12])]);
+    const cell = (n, label, sub, tone) => h("div", { class: "card stat" }, h("div", { class: "n", text: String(n) }), h("div", { class: "sec", text: label }), h("div", { class: "sub " + tone, text: sub }));
+    clear(stats).append(
+      cell(s.trades, "Swaps", `${s.active} active`, "info"),
+      cell(s.finalized, "Finalized", `${s.cancelled} cancelled`, "ok"),
+      cell(gen(s.staked_wei), "GEN staked", `${s.appealed} appealed`, "warn"),
+      cell(s.jurors, "Jurors", "staked pool", "neutral"));
+    const events = [];
+    for (const t of page) {
+      events.push([t.created_at, `${t.trade_id} created: ${t.legs.a.symbol} for ${t.legs.b.symbol}`, t.trade_id]);
+      if (t.evidence_lock_at) events.push([t.evidence_lock_at, `${t.trade_id} evidence locked`, t.trade_id]);
+      if (t.tier1_resolved_at && t.tier1_outcome) events.push([t.tier1_resolved_at, `${t.trade_id} outcome: ${(OUTCOMES[t.tier1_outcome] || [t.tier1_outcome])[0]}`, t.trade_id]);
+      if (t.appeal) events.push([t.appeal.appealed_at, `${t.trade_id} appealed`, t.trade_id]);
+    }
+    events.sort((a, b) => new Date(b[0]) - new Date(a[0]));
+    clear(feed).appendChild(h("h2", { text: "Live contract activity" }));
+    const list = h("div", { class: "feed" });
+    for (const [at, text, id] of events.slice(0, 8)) list.appendChild(h("a", { href: "#/trade/" + id }, h("span", { text }), h("span", { class: "ago", text: ago(at) })));
+    feed.appendChild(events.length ? list : h("div", { class: "empty", text: "No activity yet." }));
+    feed.appendChild(h("div", { class: "bal" }, h("span", { class: "chip " + (acct.balanced ? "ok" : "bad"), text: acct.balanced ? "Balanced" : "Not balanced" }),
+      h("span", { class: "faint", text: `Contract holds ${gen(acct.balance)} GEN: escrow, bonds, juror stakes and pending withdrawals add up.` })));
+    clear(latest);
+    if (!page.length) latest.appendChild(h("div", { class: "empty", text: "No swaps yet. Start the first one." }));
+    for (const t of page) latest.appendChild(tradeCard(t));
+  } catch (e) {
+    clear(latest).appendChild(h("div", { class: "empty", text: "Could not load swaps. Check the contract address and tap Refresh." }));
+    clear(feed);
+  }
+}
+function coreAction() {
+  const box = h("div", { class: "card stack" });
+  box.appendChild(h("div", { class: "sentence" },
+    "I stake", chipRow(["1", "5", "10"], draft.stake, (x) => (draft.stake = x), (x) => x + " GEN"),
+    "and send", chipRow(["0.001", "0.01"], draft.amtA, (x) => (draft.amtA = x), (x) => x + " ETH"),
+    "on Base Sepolia, for", chipRow(["0.0005", "0.005"], draft.amtB, (x) => (draft.amtB = x), (x) => x + " BTC"),
+    "on Bitcoin signet, each paid within", chipRow([6, 24, 72], draft.dl, (x) => (draft.dl = x), (x) => x + " h")));
+  box.appendChild(h("div", { class: "note", text: "Test network: GEN on GenLayer Studio has no real value. Payments use testnet coins." }));
+  box.appendChild(h("a", { class: "btn primary", href: "#/create?preset=1" }, "Use this in a new swap"));
+  return box;
+}
+
+/* ---------- Create ---------- */
+const PRESETS = {
+  evm: { kind: "evm", chain: "base-sepolia", symbol: "ETH", decimals: "18", token: "", explorers: "base-sepolia.blockscout.com" },
+  token: { kind: "evm", chain: "base-sepolia", symbol: "USDC", decimals: "6", token: "", explorers: "base-sepolia.blockscout.com" },
+  btc: { kind: "btc", chain: "btc-signet", symbol: "BTC", decimals: "8", token: "", explorers: "mempool.space/signet" }
+};
+function deadlineChips(state, key) {
+  const row = h("span", { class: "chips" });
+  const draw = () => {
+    clear(row);
+    for (const hrs of [2, 6, 24, 72, 168]) {
+      row.appendChild(h("button", { type: "button", class: "cc" + (state[key] === hrs ? " sel" : ""), onclick: () => { state[key] = hrs; draw(); } }, hrs < 24 ? hrs + " h" : hrs / 24 + " d"));
+    }
+  };
+  draw(); return row;
+}
+function legEditor(title, init, hours) {
+  const st = { hours }, f = {};
+  const mk = (name, label, value, ph) => { f[name] = h("input", { value, placeholder: ph || "", autocomplete: "off" }); return h("label", null, label, f[name]); };
+  const typeSel = h("select", null, h("option", { value: "evm" }, "EVM native coin"), h("option", { value: "token" }, "EVM token"), h("option", { value: "btc" }, "Bitcoin"));
+  typeSel.value = init.type;
+  const tokenLabel = mk("token", "Token contract", "", "0x...");
+  const decLabel = mk("decimals", "Token decimals", init.decimals);
+  const apply = () => {
+    const p = PRESETS[typeSel.value];
+    f.chain.value = p.chain; f.symbol.value = p.symbol; f.decimals.value = p.decimals; f.explorers.value = p.explorers;
+    tokenLabel.style.display = decLabel.style.display = typeSel.value === "token" ? "" : "none";
+  };
+  const box = h("div", { class: "legbox" }, h("h3", { text: title }),
+    h("label", null, "Asset", typeSel),
+    h("div", { class: "two" }, mk("chain", "Chain label", init.chain), mk("symbol", "Symbol", init.symbol)),
+    mk("recipient", "Recipient address", "", "Who receives this payment"),
+    h("p", { class: "faint", text: "Use a receiving address that no other open TwinLeg swap uses." }),
+    mk("payer", "Required payer (optional)", "", "Leave empty to accept any sender"),
+    tokenLabel, decLabel,
+    mk("amount", "Amount", init.amount, "Whole units, for example 0.001"),
+    mk("explorers", "Explorers (comma separated)", init.explorers),
+    h("label", null, "Deadline", deadlineChips(st, "hours")));
+  typeSel.addEventListener("change", apply);
+  tokenLabel.style.display = decLabel.style.display = typeSel.value === "token" ? "" : "none";
+  return { el: box, get() {
+    const t = typeSel.value, kind = t === "btc" ? "btc" : "evm";
+    const decimals = t === "btc" ? 8 : t === "evm" ? 18 : Number(f.decimals.value);
+    const amount = parseUnits(f.amount.value, decimals);
+    if (!amount || amount === "0") throw new Error(title + ": enter an amount with at most " + decimals + " decimals");
+    return JSON.stringify({
+      kind, chain: f.chain.value.trim().toLowerCase(), recipient: f.recipient.value.trim(), payer: f.payer.value.trim(),
+      token: t === "token" ? f.token.value.trim().toLowerCase() : "", amount, decimals, symbol: f.symbol.value.trim(),
+      deadline: new Date(Date.now() + st.hours * 3600000).toISOString(),
+      explorers: f.explorers.value.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
+    });
+  } };
+}
+function renderCreate() {
+  const v = clear($("view")); markNav("create");
+  v.appendChild(h("h1", { text: "New swap" }));
+  if (needContract(v)) return;
+  const preset = location.hash.includes("preset=1");
+  const A = legEditor("Leg A: party A pays", { type: "evm", chain: "base-sepolia", symbol: draft.symA, decimals: "18", amount: preset ? draft.amtA : "", explorers: PRESETS.evm.explorers }, preset ? draft.dl : 24);
+  const B = legEditor("Leg B: party B pays", { type: "btc", chain: "btc-signet", symbol: draft.symB, decimals: "8", amount: preset ? draft.amtB : "", explorers: PRESETS.btc.explorers }, preset ? draft.dl : 24);
+  const partyB = h("input", { placeholder: "0x... party B", autocomplete: "off" });
+  const terms = h("textarea", { placeholder: "Plain words: what is being exchanged and anything the jury should know" });
+  const stake = h("input", { value: preset ? draft.stake : "5", inputmode: "decimal" });
+  const g = { grace: 0, pen: 0 }, hosts = h("select", null, h("option", { value: "1" }, "1 host"), h("option", { value: "2" }, "2 distinct hosts"));
+  const graceRow = h("span", { class: "chips" }), penRow = h("span", { class: "chips" });
+  const drawG = () => {
+    clear(graceRow); clear(penRow);
+    for (const [s, l] of [[0, "None"], [3600, "1 h"], [21600, "6 h"], [86400, "1 d"]]) graceRow.appendChild(h("button", { type: "button", class: "cc" + (g.grace === s ? " sel" : ""), onclick: () => { g.grace = s; drawG(); } }, l));
+    for (const [s, l] of [[0, "0%"], [500, "5%"], [1000, "10%"], [2500, "25%"]]) penRow.appendChild(h("button", { type: "button", class: "cc" + (g.pen === s ? " sel" : ""), onclick: () => { g.pen = s; drawG(); } }, l));
+  };
+  drawG();
+  const out = h("div");
+  v.appendChild(h("div", { class: "card fields" },
+    h("label", null, "Party B address", partyB), h("label", null, "Terms", terms),
+    h("label", null, "Stake each side puts up (GEN)", stake),
+    h("div", { class: "stack" }, A.el, B.el),
+    h("label", null, "Grace window after a deadline", graceRow),
+    h("label", null, "Late penalty, share of the stake", penRow),
+    h("label", null, "Evidence hosts required", hosts),
+    h("div", { class: "note", text: "Test network: GEN on GenLayer Studio has no real value." }),
+    actionBtn("Create swap and stake", async () => {
+      let la, lb;
+      try { la = A.get(); lb = B.get(); } catch (e) { clear(out).appendChild(h("div", { class: "msg warn", text: e.message })); return; }
+      const wei = parseUnits(stake.value, 18);
+      if (!wei || BigInt(wei) < 10n ** 15n) { clear(out).appendChild(h("div", { class: "msg warn", text: "Stake at least 0.001 GEN." })); return; }
+      const r = await sendTx(out, "Create swap", "create_trade", [partyB.value.trim(), terms.value, la, lb, g.grace, g.pen, Number(hosts.value)], BigInt(wei), {
+        confirm: { title: "Create swap", rows: [["Stake", gen(wei) + " GEN"], ["Party B", short(partyB.value.trim())], ["Late penalty", g.pen / 100 + "%"]] } });
+      if (r && r.trade_id) location.hash = "#/trade/" + r.trade_id;
+    }, "primary"), out));
+}
+
+/* ---------- Trade ---------- */
+async function renderTrade(id) {
+  const v = clear($("view")); markNav("home");
+  v.appendChild(h("a", { class: "btn sm", href: "#/", style: "width:max-content" }, "‹ Back"));
+  if (needContract(v)) return;
+  v.appendChild(h("div", { class: "empty" }, h("span", { class: "spin" }), "Loading"));
+  let t, cfg;
+  try { [t, cfg] = await Promise.all([readJson("get_trade", [id]), readJson("get_config")]); }
+  catch (e) { clear(v).appendChild(h("div", { class: "empty", text: "This swap could not be loaded." })); return; }
+  clear(v);
+  v.appendChild(h("a", { class: "btn sm", href: "#/", style: "width:max-content" }, "‹ Back"));
+  const st = STATUS[t.status] || [t.status, "info"];
+  const fin = t.final_outcome || t.tier1_outcome, o = fin ? OUTCOMES[fin] : null;
+  const isA = same(account, t.party_a), isB = same(account, t.party_b);
+  const head = h("div", { class: `card edge edge-${t.status === "finalized" && o ? o[1] : st[1]} stack` },
+    h("div", { class: "row" }, h("h1", { text: `${t.legs.a.symbol} for ${t.legs.b.symbol}` }), h("span", { class: "chip " + (st[1] === "neutral" ? "" : st[1]), text: st[0] })),
+    h("div", { class: "amt", text: `${legAmount(t.legs.a)}  ↔  ${legAmount(t.legs.b)}` }),
+    h("div", { class: "sec", text: `${gen(t.stake_amount)} GEN each · created ${fmtTime(t.created_at)}` }),
+    h("p", { text: t.trade_terms }));
+  v.appendChild(head);
+  if (o) v.appendChild(h("div", { class: "card outcome" }, h("div", { class: "row" }, h("h2", { text: o[0] }), h("span", { class: "chip " + o[1], text: t.status === "finalized" ? "Final" : "Tier 1, appealable" })), h("p", { class: "muted", text: o[2] })));
+  const legCard = (k, label, party) => {
+    const leg = t.legs[k], res = (t.final_legs || t.tier1_legs || {})[k];
+    return h("div", { class: "card stack" }, h("h3", { text: `${label}: ${party === account ? "you" : short(party)}` }),
+      h("div", { class: "kv" },
+        h("div", null, h("span", { text: "Amount" }), h("span", { text: legAmount(leg) })),
+        h("div", null, h("span", { text: "Chain" }), h("span", { text: leg.chain })),
+        h("div", null, h("span", { text: "Recipient" }), addrText(leg.recipient)),
+        leg.payer ? h("div", null, h("span", { text: "Required payer" }), addrText(leg.payer)) : null,
+        leg.token ? h("div", null, h("span", { text: "Token" }), addrText(leg.token)) : null,
+        h("div", null, h("span", { text: "Deadline" }), h("span", { text: fmtTime(leg.deadline) })),
+        h("div", null, h("span", { text: "Explorers" }), h("span", { text: leg.explorers.join(", ") })),
+        res ? h("div", null, h("span", { text: "Proven" }), h("span", { text: { on_time: "On time", late: "Late", none: "Not proven" }[res.status] || res.status })) : null));
+  };
+  function addrText(a) { return h("span", { class: "mono", text: a.length > 20 ? short(a) : a, title: a }); }
+  v.appendChild(h("div", { class: "grid3", style: "grid-template-columns:repeat(auto-fit,minmax(280px,1fr))" }, legCard("a", "Leg A", t.party_a), legCard("b", "Leg B", t.party_b)));
+  v.appendChild(h("div", { class: "card kv" },
+    h("div", null, h("span", { text: "Grace after deadline" }), h("span", { text: t.late_grace_seconds / 3600 + " h" })),
+    h("div", null, h("span", { text: "Late penalty" }), h("span", { text: t.late_penalty_bps / 100 + "%" })),
+    h("div", null, h("span", { text: "Evidence hosts" }), h("span", { text: String(t.min_evidence_hosts) })),
+    h("div", null, h("span", { text: "Parties" }), h("span", null, short(t.party_a), " and ", short(t.party_b)))));
+  const subs = t.evidence_submissions || {};
+  const urls = [...new Set(Object.values(subs).flatMap((s) => (Array.isArray(s) ? s : [])))];
+  if (urls.length) v.appendChild(h("div", { class: "card stack" }, h("h3", { text: "Evidence links" }), ...urls.map((u) => h("a", { class: "mono", href: u, target: "_blank", rel: "noopener", text: u }))));
+  const out = h("div");
+  const acts = h("div", { class: "card stack" }, h("h2", { text: "Actions" }));
+  const add = (el) => acts.appendChild(el);
+  const call = (label, fn, args, value, confirmRows) => actionBtn(label, async () => {
+    const r = await sendTx(out, label, fn, args, value, confirmRows ? { confirm: { title: label, rows: confirmRows } } : {});
+    if (r) renderTrade(id);
+  });
+  const S = t.status;
+  if (S === "created") {
+    if (isB) add(call("Match stake and accept", "accept_trade", [id], BigInt(t.stake_amount), [["Stake", gen(t.stake_amount) + " GEN"], ["Leg A recipient", short(t.legs.a.recipient)], ["Leg B recipient", short(t.legs.b.recipient)]]));
+    if (isB) add(h("div", { class: "note", text: "Before accepting, check that the leg A recipient is an address party A controls and the leg B recipient is yours." }));
+    if (isA) add(call("Cancel swap", "cancel_trade", [id], 0n, [["Refund", gen(t.stake_amount) + " GEN"]]));
+    if (!isA && !isB) add(h("p", { class: "muted", text: "Waiting for party B to match the stake." }));
+  }
+  if (S === "open") {
+    const ta = h("textarea", { placeholder: "One explorer link per line. Up to " + cfg.max_urls_per_party + ". Use the API form, for example https://base-sepolia.blockscout.com/api/v2/transactions/0x..." });
+    if (isA || isB) {
+      add(h("label", null, "Your evidence links", ta));
+      add(actionBtn("Submit evidence", async () => {
+        const list = ta.value.split("\n").map((x) => x.trim()).filter(Boolean);
+        if (!list.length) { clear(out).appendChild(h("div", { class: "msg warn", text: "Add at least one link." })); return; }
+        const r = await sendTx(out, "Submit evidence", "submit_evidence", [id, list], 0n);
+        if (r) renderTrade(id);
+      }, "primary"));
+    }
+    add(call("Lock evidence", "lock_evidence", [id], 0n));
+    add(call("Close as undetermined (no evidence in time)", "expire_unevidenced", [id], 0n));
+  }
+  if (S === "evidence_locked") {
+    add(call("Resolve with validators", "resolve_tier1", [id], 0n));
+    add(h("div", { class: "note", text: "Resolution waits until both legs are final: proven, or past deadline plus grace." }));
+    add(call("Expire if never resolved", "expire_unresolved", [id], 0n));
+  }
+  if (S === "tier1_resolved") {
+    const bond = bondFor(t.stake_amount);
+    if (isA || isB) add(call("Appeal to the jury", "appeal", [id], bond, [["Appeal bond", gen(bond) + " GEN"], ["Outcome appealed", fin]]));
+    add(call("Finalize after the appeal window", "finalize_unappealed", [id], 0n));
+  }
+  if (S === "appeal_filed") {
+    add(call("Draw the jury", "draw_jury", [id], 0n));
+    add(call("Expire stuck appeal", "expire_stuck_appeal", [id], 0n));
+  }
+  if (S === "appealed") {
+    add(h("p", { class: "muted", text: "Selected jurors commit and reveal on the Jury tab." }));
+    add(call("Finalize jury verdict", "finalize_jury", [id], 0n));
+    add(call("Expire stuck appeal", "expire_stuck_appeal", [id], 0n));
+  }
+  if (S === "finalized" || S === "cancelled") add(h("p", { class: "muted", text: "This swap is closed. Payouts are collected from the Balance tab." }));
+  v.appendChild(acts); v.appendChild(out);
+  v.appendChild(h("div", { class: "note", text: "Test network: GEN on GenLayer Studio has no real value." }));
+}
+
+/* ---------- Jury ---------- */
+async function sha256Hex(s) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function randomSalt() { const a = new Uint8Array(12); crypto.getRandomValues(a); return [...a].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+async function renderJury() {
+  const v = clear($("view")); markNav("jury");
+  v.appendChild(h("h1", { text: "Jury" }));
+  if (needContract(v)) return;
+  const out = h("div"), amt = h("input", { value: "1", inputmode: "decimal" });
+  v.appendChild(h("div", { class: "card stack" }, h("h2", { text: "Juror stake" }),
+    h("div", { class: "faint", id: "jurorInfo", text: client ? "Loading" : "Connect a wallet to see your stake." }),
+    h("label", null, "Amount in GEN", amt),
+    h("div", { class: "cta" },
+      actionBtn("Stake as juror", async () => {
+        const w = parseUnits(amt.value, 18);
+        if (!w || BigInt(w) < 10n ** 15n) { clear(out).appendChild(h("div", { class: "msg warn", text: "Stake at least 0.001 GEN." })); return; }
+        const r = await sendTx(out, "Stake", "register_juror", [], BigInt(w), { confirm: { title: "Stake as juror", rows: [["Stake", gen(w) + " GEN"]] } });
+        if (r) renderJury();
+      }, "primary"),
+      actionBtn("Unstake", async () => {
+        const w = parseUnits(amt.value, 18);
+        if (!w) { clear(out).appendChild(h("div", { class: "msg warn", text: "Enter an amount." })); return; }
+        const r = await sendTx(out, "Unstake", "unstake_juror", [w], 0n, { confirm: { title: "Unstake", rows: [["Amount", gen(w) + " GEN"]] } });
+        if (r) renderJury();
+      })),
+    h("div", { class: "note", text: "Test network: GEN on GenLayer Studio has no real value." })));
+  v.appendChild(out);
+  const cases = h("div", { class: "list" }); v.appendChild(h("h2", { text: "Your cases" })); v.appendChild(cases);
+  if (!client) { cases.appendChild(h("div", { class: "empty", text: "Connect a wallet to see cases you were selected for." })); return; }
+  try {
+    const j = await readJson("get_juror", [account]);
+    const info = document.getElementById("jurorInfo");
+    if (info) info.textContent = `Staked ${gen(j.stake)} GEN · reputation ${j.reputation} · ${j.cases_participated} cases`;
+    const page = await readJson("get_trades_page", [0, 50]);
+    const mine = page.filter((t) => t.status === "appealed" && t.jury && t.jury.selected_jurors.some((a) => same(a, account)));
+    if (!mine.length) cases.appendChild(h("div", { class: "empty", text: "No active case needs your vote." }));
+    for (const t of mine) cases.appendChild(juryCase(t));
+  } catch (e) { cases.appendChild(h("div", { class: "empty", text: "Could not load jury cases." })); }
+}
+function juryCase(t) {
+  const jy = t.jury, key = `tl_salt_${contract}_${t.trade_id}_${account.toLowerCase()}`;
+  const me = account.toLowerCase();
+  const committed = !!jy.commits[me], revealed = !!jy.reveals[me];
+  const now = Date.now(), commitOpen = now <= new Date(jy.commit_deadline).getTime(), revealOpen = !commitOpen && now <= new Date(jy.reveal_deadline).getTime();
+  const out = h("div"); let pick = null;
+  const picks = h("div", { class: "chips" });
+  const draw = () => { clear(picks); for (const o of jy.admissible) picks.appendChild(h("button", { class: "cc" + (pick === o ? " sel" : ""), onclick: () => { pick = o; draw(); } }, (OUTCOMES[o] || [o])[0])); };
+  draw();
+  const card = h("div", { class: "card edge edge-warn stack" },
+    h("div", { class: "row" }, h("h3", { text: t.trade_id }), h("a", { class: "btn sm", href: "#/trade/" + t.trade_id }, "Open case")),
+    h("div", { class: "sec", text: `Commit until ${fmtTime(jy.commit_deadline)} · reveal until ${fmtTime(jy.reveal_deadline)}` }),
+    h("p", { class: "muted", text: "You may only vote for outcomes the frozen evidence supports." }), picks);
+  if (!committed && commitOpen) card.appendChild(actionBtn("Commit vote", async () => {
+    if (!pick) { clear(out).appendChild(h("div", { class: "msg warn", text: "Pick an outcome first." })); return; }
+    const salt = randomSalt(); store.set(key, JSON.stringify({ vote: pick, salt }));
+    const hash = await sha256Hex(`${pick}:${salt}:${me}:${t.trade_id}`);
+    const r = await sendTx(out, "Commit vote", "commit_vote", [t.trade_id, hash], 0n);
+    if (r) renderJury();
+  }, "primary"));
+  if (committed && !revealed) {
+    if (revealOpen) card.appendChild(actionBtn("Reveal vote", async () => {
+      let s = null; try { s = JSON.parse(store.get(key)); } catch (e) {}
+      if (!s) { clear(out).appendChild(h("div", { class: "msg bad", text: "This browser does not hold your salt. Reveal from the browser that committed." })); return; }
+      const r = await sendTx(out, "Reveal vote", "reveal_vote", [t.trade_id, s.vote, s.salt], 0n);
+      if (r) renderJury();
+    }, "primary"));
+    else card.appendChild(h("p", { class: "muted", text: commitOpen ? "Committed. Reveal opens after the commit window." : "The reveal window has closed." }));
+  }
+  if (revealed) card.appendChild(h("span", { class: "chip ok", text: "Vote revealed" }));
+  card.appendChild(out);
+  return card;
+}
+
+/* ---------- Balance ---------- */
+async function renderBalance() {
+  const v = clear($("view")); markNav("balance");
+  v.appendChild(h("h1", { text: "Balance" }));
+  if (needContract(v)) return;
+  if (!client) { v.appendChild(h("div", { class: "empty", text: "Connect a wallet to see what you can withdraw." })); return; }
+  const out = h("div"); let pending = 0n;
+  try { pending = BigInt(await read("get_pending_withdrawal", [account])); } catch (e) {}
+  v.appendChild(h("div", { class: "card stack" }, h("h2", { text: "Available to withdraw" }), h("div", { class: "amt", text: gen(pending) + " GEN" }),
+    h("div", { class: "sec" }, "Account ", addr(account)),
+    actionBtn("Withdraw", async () => {
+      if (pending === 0n) { clear(out).appendChild(h("div", { class: "msg info", text: "Nothing to withdraw." })); return; }
+      const r = await sendTx(out, "Withdraw", "withdraw", [], 0n, { confirm: { title: "Withdraw", rows: [["Amount", gen(pending) + " GEN"]] } });
+      if (r) renderBalance();
+    }, "primary"), out));
+}
+
+/* ---------- router ---------- */
+function route() {
+  const path = (location.hash || "#/").slice(1).split("?")[0];
+  window.scrollTo(0, 0);
+  if (path.startsWith("/trade/")) return renderTrade(decodeURIComponent(path.slice(7)));
+  if (path === "/create") return renderCreate();
+  if (path === "/jury") return renderJury();
+  if (path === "/balance") return renderBalance();
+  return renderHome();
+}
+buildNav();
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>
