@@ -111,15 +111,12 @@ class SubmitEvidenceRules(unittest.TestCase):
         with self.assertRaises(gl.vm.UserError):
             self.submit([evm_url(), evm_url()])
 
-    def test_rejects_two_urls_for_one_transaction(self):
-        leg = json.loads(self.c.get_trade(self.tid))["legs"]["a"]
-        self.assertEqual(len(leg["explorers"]), 1)
+    def test_one_transaction_may_be_shown_by_two_explorers(self):
         c2 = make_contract()
-        tid = open_trade(c2, a=leg_a(explorers=[EVM_HOST, "eth-sepolia.etherscan.io"]),
-                         b=leg_b())
+        tid = open_trade(c2, a=leg_a(explorers=[EVM_HOST, "eth-sepolia.etherscan.io"]), b=leg_b())
         set_caller(PARTY_A)
-        with self.assertRaises(gl.vm.UserError):
-            c2.submit_evidence(tid, [evm_url(), f"https://eth-sepolia.etherscan.io/api/v2/transactions/{TXA}"])
+        c2.submit_evidence(tid, [evm_url(), evm_url(host="eth-sepolia.etherscan.io")])
+        self.assertEqual(len(trade(c2, tid)["evidence_submissions"][PARTY_A.lower()]), 2)
 
     def test_limit_per_party(self):
         urls = [evm_url("0x" + f"{i:02x}" * 32) for i in range(5)]
@@ -173,17 +170,14 @@ class SubmitEvidenceRules(unittest.TestCase):
         with self.assertRaises(gl.vm.UserError):
             self.submit([btc_url()], PARTY_B)
 
-    def test_lock_needs_min_hosts(self):
+    def test_each_submission_needs_min_hosts(self):
         c2 = make_contract()
-        tid = open_trade(c2, hosts=2)
+        tid = open_trade(c2, hosts=2, a=leg_a(explorers=[EVM_HOST, "explorer.example.org"]),
+                         b=leg_b(explorers=[BTC_EXPLORER, "btc.example.net/signet"]))
         set_caller(PARTY_A)
-        c2.submit_evidence(tid, [evm_url()])
-        set_caller(PARTY_B)
-        c2.submit_evidence(tid, [evm_url(TXA2)])
-        self.assertEqual(trade(c2, tid)["status"], "open")
-        set_now(3 * HOUR + DAY + 1)
         with self.assertRaises(gl.vm.UserError):
-            c2.lock_evidence(tid)
+            c2.submit_evidence(tid, [evm_url(), evm_url(TXA2)])
+        c2.submit_evidence(tid, [evm_url(), evm_url(host="explorer.example.org")])
 
     def test_distinct_hosts_not_urls_are_counted(self):
         self.submit([evm_url(), evm_url(TXA2), evm_url(TXA3)])

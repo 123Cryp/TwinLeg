@@ -79,8 +79,8 @@ class Scenario(unittest.TestCase):
         if b_at is not None:
             pages[btc_url()] = btc_tx(at=b_at)
         lock_with(c, tid, list(pages) or [evm_url()])
-        late = max(3 * HOUR + grace, 3 * HOUR) + 1
-        resolve(c, tid, {**{evm_url(): "x"}, **pages}, resolve_at if resolve_at is not None else late)
+        late = 3 * HOUR + grace + (TwinLeg.EVIDENCE_GRACE_SECONDS if not pages else 0) + 1
+        resolve(c, tid, {**{evm_url(): "Transaction not found"}, **pages}, resolve_at if resolve_at is not None else late)
         t = trade(c, tid)
         if finalize:
             set_now(int(resolve_at if resolve_at is not None else late) + 2 * DAY + 1)
@@ -194,7 +194,7 @@ class PrematureResolution(unittest.TestCase):
     def test_missing_leg_after_grace_resolves_as_breach(self):
         pages = {evm_url(): evm_tx(at=HOUR), btc_url(): "Transaction not found"}
         c, tid = self.setup_trade(pages)
-        t = json.loads(resolve(c, tid, pages, 4 * HOUR + 1))
+        t = json.loads(resolve(c, tid, pages, 4 * HOUR + TwinLeg.EVIDENCE_GRACE_SECONDS + 1))
         self.assertEqual(t["tier1_outcome"], "BREACHED_B")
 
     def test_late_payment_resolves_without_waiting_for_the_other_leg(self):
@@ -221,7 +221,7 @@ class PrematureResolution(unittest.TestCase):
         pages = {evm_url(): evm_tx(at=HOUR), btc_url(): RuntimeError("explorer down")}
         c, tid = self.setup_trade(pages)
         with self.assertRaises(gl.vm.UserError):
-            resolve(c, tid, pages, 10 * HOUR)
+            resolve(c, tid, pages, 3 * HOUR + 60)
         self.assertEqual(trade(c, tid)["status"], "evidence_locked")
 
     def test_frozen_evidence_and_root_are_stored(self):
@@ -286,9 +286,9 @@ class FinalizeAndPaymentClaims(unittest.TestCase):
     def test_a_breached_leg_claims_nothing(self):
         c = make_contract()
         tid = open_trade(c)
-        pages = {evm_url(): evm_tx(at=HOUR), btc_url(): "none"}
+        pages = {evm_url(): evm_tx(at=HOUR), btc_url(): "Transaction not found"}
         lock_with(c, tid, URLS)
-        resolve(c, tid, pages, 4 * HOUR)
+        resolve(c, tid, pages, 3 * HOUR + DAY + 1)
         self.assertEqual(list(c.payment_claims.keys()), [f"evm:{TXA}"])
 
     def test_trade_ten_does_not_clash_with_trade_one(self):

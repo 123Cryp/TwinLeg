@@ -98,7 +98,7 @@ def _extract_evm(content):
     except Exception:
         pass
     token_transfers = data.get('token_transfers')
-    for tt in (token_transfers if isinstance(token_transfers, list) else [])[:20]:
+    for tt in token_transfers if isinstance(token_transfers, list) else []:
         try:
             total = tt.get('total') or {}
             token = tt.get('token') or {}
@@ -109,7 +109,7 @@ def _extract_evm(content):
             transfers.append({'to': _addr_of(tt.get('to')), 'froms': [payer] if payer else [], 'raw': _raw_int(total.get('value', '0')), 'decimals': decimals, 'symbol': str(token.get('symbol') or '').strip().lower()[:32], 'token': _addr_of(token.get('address_hash') or token.get('address')) or 'unknown'})
         except Exception:
             continue
-    return {'kind': EVM, 'hash': str(data.get('hash', '')).strip().lower()[:80], 'ok': ok, 'ts': _iso_from_ts(data.get('timestamp', '')), 'transfers': transfers[:20]}
+    return {'kind': EVM, 'hash': str(data.get('hash', '')).strip().lower()[:80], 'ok': ok, 'ts': _iso_from_ts(data.get('timestamp', '')), 'transfers': transfers}
 
 def _extract_btc(content):
     try:
@@ -120,17 +120,17 @@ def _extract_btc(content):
         return None
     status = data.get('status') if isinstance(data.get('status'), dict) else {}
     ok = status.get('confirmed') is True
-    senders = []
-    for vin in (data.get('vin') if isinstance(data.get('vin'), list) else [])[:200]:
+    senders = set()
+    for vin in data.get('vin') if isinstance(data.get('vin'), list) else []:
         try:
             addr = _norm_addr(BTC, (vin.get('prevout') or {}).get('scriptpubkey_address'))
         except Exception:
             addr = ''
-        if addr and addr not in senders:
-            senders.append(addr)
-    senders = sorted(senders)[:50]
+        if addr:
+            senders.add(addr)
+    senders = sorted(senders)
     totals = {}
-    for vout in data['vout'][:500]:
+    for vout in data['vout']:
         try:
             addr = _norm_addr(BTC, vout.get('scriptpubkey_address'))
             if not addr:
@@ -138,15 +138,12 @@ def _extract_btc(content):
             totals[addr] = totals.get(addr, 0) + int(_raw_int(vout.get('value', 0)))
         except Exception:
             continue
-    transfers = [{'to': addr, 'froms': senders, 'raw': str(raw), 'decimals': 8, 'symbol': 'btc', 'token': ''} for addr, raw in sorted(totals.items()) if raw > 0][:20]
+    transfers = [{'to': addr, 'froms': senders, 'raw': str(raw), 'decimals': 8, 'symbol': 'btc', 'token': ''} for addr, raw in sorted(totals.items()) if raw > 0]
     return {'kind': BTC, 'hash': str(data.get('txid', '')).strip().lower()[:80], 'ok': ok, 'ts': _iso_from_ts(status.get('block_time', '')) if ok else '', 'transfers': transfers}
 
 def _parse_record(content):
     tx = _extract_evm(content)
     return tx if tx is not None else _extract_btc(content)
-
-def _excerpt(content) -> str:
-    return ' '.join(str(content).split())[:400]
 
 def _explorer_entry(entry: str):
     text = str(entry).strip().lower()
@@ -184,7 +181,7 @@ def _any_leg_txid(url, legs) -> str:
     return _url_txid(url, legs['a']) or _url_txid(url, legs['b'])
 
 def _anchor_key(leg) -> str:
-    return f"{leg['kind']}:{leg['chain']}:{leg['recipient']}:{leg['token']}"
+    return f"{leg['kind']}:{leg['recipient']}:{leg['token']}"
 
 def _validate_leg(raw, now, label):
     obj = _safe_json_obj(raw)
@@ -254,23 +251,74 @@ def _validate_leg(raw, now, label):
         raise ValueError(f'{label}.explorers lists two hosts of the same registrable domain')
     return {'kind': kind, 'chain': chain, 'recipient': _norm_addr(kind, recipient), 'payer': _norm_addr(kind, payer), 'token': token, 'amount': amount, 'decimals': decimals, 'symbol': symbol, 'deadline': deadline.astimezone(datetime.timezone.utc).isoformat(), 'explorers': sorted(explorers)}
 
+def _status_of(error) -> int:
+    ctx = getattr(error, 'ctx', None)
+    try:
+        return int(ctx.get('status')) if isinstance(ctx, dict) else 0
+    except Exception:
+        return 0
+
+def _says_not_found(content) -> bool:
+    text = str(content).strip()
+    message = _safe_json_obj(text).get('message')
+    return (str(message) if message else text).strip().lower() in ('not found', 'transaction not found')
+
+def _fetch_page(url):
+    try:
+        content = gl.nondet.web.render(url, mode='text')
+        content = content if isinstance(content, str) else ''
+        if _says_not_found(content):
+            return ('', 'absent')
+        return (content, 'ok' if content.strip() else 'failed')
+    except Exception as e:
+        status = _status_of(e)
+    if not status:
+        try:
+            status = int(gl.nondet.web.get(url).status)
+        except Exception:
+            status = 0
+    return ('', 'absent' if status in (404, 422) else 'failed')
+
+def _relevant(tx, legs):
+    recipients = {legs['a']['recipient'], legs['b']['recipient']}
+    payers = {legs['a']['payer'], legs['b']['payer']} - {''}
+    tokens = {legs['a']['token'], legs['b']['token']}
+    summed = {}
+    for tr in tx['transfers']:
+        if tr['to'] not in recipients or tr['token'] not in tokens or int(tr['raw']) <= 0:
+            continue
+        froms = sorted((x for x in tr['froms'] if x in payers))
+        key = (tr['to'], tr['token'], tr['decimals'], tuple(froms))
+        if key in summed:
+            summed[key]['raw'] = str(int(summed[key]['raw']) + int(tr['raw']))
+        else:
+            summed[key] = dict(tr, froms=froms)
+    return dict(tx, transfers=[summed[k] for k in sorted(summed)])
+
 def _gather_pages(urls, legs):
     pages = []
     for url in urls:
-        failed = False
-        try:
-            content = gl.nondet.web.render(url, mode='text')
-        except Exception:
-            content = ''
-        content = content if isinstance(content, str) else ''
-        if not content.strip():
-            failed = True
-        tx = None if failed else _parse_record(content)
+        content, state = _fetch_page(url)
+        tx = _parse_record(content) if state == 'ok' else None
         if tx is not None and tx.get('hash') != _any_leg_txid(url, legs):
             tx = None
-        excerpt = json.dumps(tx, sort_keys=True) if tx else _excerpt(content)
-        pages.append({'url': url, 'excerpt_sha256': hashlib.sha256(excerpt.encode('utf-8', 'ignore')).hexdigest(), 'full_content_sha256': hashlib.sha256(content.encode('utf-8', 'ignore')).hexdigest(), 'tx': tx, 'failed': failed, 'content': excerpt})
+        if tx is not None:
+            tx = _relevant(tx, legs)
+            excerpt = json.dumps(tx, sort_keys=True)
+        else:
+            excerpt = 'NOT_FOUND' if state == 'absent' else 'UNREADABLE'
+        pages.append({'url': url, 'excerpt_sha256': hashlib.sha256(excerpt.encode('utf-8', 'ignore')).hexdigest(), 'full_content_sha256': hashlib.sha256(content.encode('utf-8', 'ignore')).hexdigest(), 'tx': tx, 'failed': tx is None and state != 'absent', 'content': excerpt})
     return pages
+
+def _open_question(pages, leg, ev):
+    if ev['status'] == 'on_time':
+        return ''
+    own = [p for p in pages if _url_txid(p.get('url', ''), leg)]
+    if any((p.get('failed') for p in own)):
+        return 'failed'
+    if ev['status'] == 'none' and any((not p.get('tx') or not p['tx'].get('ts') for p in own)):
+        return 'unconfirmed'
+    return ''
 
 def _manifest(pages):
     return [[p.get('url', ''), p.get('excerpt_sha256', ''), p.get('tx'), bool(p.get('failed'))] for p in pages]
@@ -303,7 +351,7 @@ def _frozen_intact(pages, root):
             return False
     return bool(pages) and _evidence_root(pages) == root
 
-def _leg_eval(pages, leg, created_iso, grace_seconds, claimed):
+def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
     kind = leg['kind']
     want_amount = int(leg['amount'])
     deadline = _parse_utc(leg['deadline'])
@@ -342,6 +390,9 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed):
             found['late' if exact else 'lenient_late'].append(key)
         elif exact:
             found['lenient_late'].append(key)
+    for bucket in found:
+        keys = found[bucket]
+        found[bucket] = [k for i, k in enumerate(keys) if keys.count(k) >= hosts and k not in keys[:i]]
     status = 'on_time' if found['on_time'] else 'late' if found['late'] else 'none'
     lenient = []
     lenient_tx = {}
@@ -393,11 +444,11 @@ def _leg_final(ev, leg, grace_seconds, now) -> bool:
 def _legs_summary(ea, eb):
     return {'a': {'status': ea['status'], 'tx': ea['tx'], 'lenient': list(ea['lenient'])}, 'b': {'status': eb['status'], 'tx': eb['tx'], 'lenient': list(eb['lenient'])}}
 
-def _fetch_judge(urls, legs, created_iso, grace_seconds, terms):
+def _fetch_judge(urls, legs, created_iso, grace_seconds, terms, hosts=1):
     try:
         pages = _gather_pages(urls, legs)
-        ea = _leg_eval(pages, legs['a'], created_iso, grace_seconds, set())
-        eb = _leg_eval(pages, legs['b'], created_iso, grace_seconds, set())
+        ea = _leg_eval(pages, legs['a'], created_iso, grace_seconds, set(), hosts)
+        eb = _leg_eval(pages, legs['b'], created_iso, grace_seconds, set(), hosts)
         failed = any((p.get('failed') for p in pages))
         note = ''
         try:
@@ -447,8 +498,8 @@ class TwinLegTestnet(gl.Contract):
     MAX_PENALTY_BPS = 5000
     EVIDENCE_WINDOW_SECONDS = 300
     APPEAL_WINDOW_SECONDS = 600
-    COMMIT_WINDOW_SECONDS = 180
-    REVEAL_WINDOW_SECONDS = 180
+    COMMIT_WINDOW_SECONDS = 900
+    REVEAL_WINDOW_SECONDS = 900
     EVIDENCE_GRACE_SECONDS = 120
     MAX_URLS_PER_PARTY = 4
     MAX_URL_LENGTH = 300
@@ -544,6 +595,10 @@ class TwinLegTestnet(gl.Contract):
         last = max(self._parse_iso(legs['a']['deadline']), self._parse_iso(legs['b']['deadline']))
         return last + datetime.timedelta(seconds=int(trade['late_grace_seconds']))
 
+    def _resolution_deadline(self, trade: dict) -> datetime.datetime:
+        base = max(self._parse_iso(trade['evidence_snapshot']['locked_at']), self._last_cutoff(trade))
+        return base + datetime.timedelta(seconds=self.RESOLUTION_TIMEOUT_SECONDS)
+
     def _anchor_live(self, trade_id: str, now) -> bool:
         if trade_id not in self.trades:
             return False
@@ -571,8 +626,8 @@ class TwinLegTestnet(gl.Contract):
         pages = list(trade.get('evidence_content') or [])
         claimed = self._claimed_by_others(trade['trade_id'], pages)
         grace = int(trade['late_grace_seconds'])
-        ea = _leg_eval(pages, trade['legs']['a'], trade['created_at'], grace, claimed)
-        eb = _leg_eval(pages, trade['legs']['b'], trade['created_at'], grace, claimed)
+        ea = _leg_eval(pages, trade['legs']['a'], trade['created_at'], grace, claimed, int(trade['min_evidence_hosts']))
+        eb = _leg_eval(pages, trade['legs']['b'], trade['created_at'], grace, claimed, int(trade['min_evidence_hosts']))
         return (ea, eb)
 
     def _claim_pair(self, trade: dict, pair, ea: dict, eb: dict) -> None:
@@ -587,7 +642,7 @@ class TwinLegTestnet(gl.Contract):
     def create_trade(self, party_b: str, trade_terms: str, leg_a_json: str, leg_b_json: str, late_grace_seconds: int=0, late_penalty_bps: int=0, min_evidence_hosts: int=1) -> str:
         try:
             return self._create_trade(party_b, trade_terms, leg_a_json, leg_b_json, late_grace_seconds, late_penalty_bps, min_evidence_hosts)
-        except (gl.vm.UserError, ValueError, TypeError, KeyError) as e:
+        except Exception as e:
             return self._bounce(str(e))
 
     def _create_trade(self, party_b, trade_terms, leg_a_json, leg_b_json, late_grace_seconds, late_penalty_bps, min_evidence_hosts):
@@ -627,11 +682,13 @@ class TwinLegTestnet(gl.Contract):
         hosts = int(min_evidence_hosts)
         if hosts < 1 or hosts > 2:
             raise gl.vm.UserError('min_evidence_hosts must be 1 or 2')
+        if min(len(leg_a['explorers']), len(leg_b['explorers'])) < hosts:
+            raise gl.vm.UserError(f'Each leg must list at least {hosts} explorers when {hosts} evidence hosts are required')
         keys = [_anchor_key(leg_a), _anchor_key(leg_b)]
         for key in keys:
             holder = self.leg_anchors.get(key, '')
             if holder and self._anchor_live(holder, now):
-                raise gl.vm.UserError(f'Another open swap ({holder}) already anchors a payment to this recipient and asset on this chain; use a fresh receiving address')
+                raise gl.vm.UserError(f'Another open swap ({holder}) already anchors a payment to this recipient and asset; use a fresh receiving address')
         trade_id = f'trade_{int(self.trade_count)}'
         self.trade_count = u256(int(self.trade_count) + 1)
         for key in keys:
@@ -644,7 +701,7 @@ class TwinLegTestnet(gl.Contract):
     def accept_trade(self, trade_id: str) -> str:
         try:
             return self._accept_trade(trade_id)
-        except (gl.vm.UserError, ValueError, TypeError, KeyError) as e:
+        except Exception as e:
             return self._bounce(str(e))
 
     def _accept_trade(self, trade_id):
@@ -709,9 +766,11 @@ class TwinLegTestnet(gl.Contract):
             txid = _any_leg_txid(u, trade['legs'])
             if not txid:
                 raise gl.vm.UserError(f'Evidence URL is not an accepted explorer record for either leg: {u}')
-            txids.append(txid)
+            txids.append((txid, str(urlsplit(u).hostname)))
+        if len({host for _, host in txids}) < int(trade['min_evidence_hosts']):
+            raise gl.vm.UserError(f"Submit links from at least {int(trade['min_evidence_hosts'])} distinct explorers")
         if len(set(txids)) != len(txids):
-            raise gl.vm.UserError('Two URLs point at the same transaction')
+            raise gl.vm.UserError('Two URLs point at the same transaction on the same explorer')
         submissions[key] = sorted(urls)
         trade['evidence_submissions'] = submissions
         if trade.get('evidence_lock_at') is None:
@@ -755,25 +814,33 @@ class TwinLegTestnet(gl.Contract):
         legs = trade['legs']
         created = trade['created_at']
         grace = int(trade['late_grace_seconds'])
+        hosts = int(trade['min_evidence_hosts'])
         terms = trade['trade_terms']
         now = self._now_utc()
 
         def _leader():
-            return _fetch_judge(urls, legs, created, grace, terms)
+            return _fetch_judge(urls, legs, created, grace, terms, hosts)
 
         def _validator(leader_result) -> bool:
             if not isinstance(leader_result, gl.vm.Return):
                 return False
-            return _tier1_agree(leader_result.calldata, _fetch_judge(urls, legs, created, grace, terms))
+            return _tier1_agree(leader_result.calldata, _fetch_judge(urls, legs, created, grace, terms, hosts))
         result = gl.vm.run_nondet_unsafe(_leader, _validator)
-        if result['fetch_failed']:
-            raise gl.vm.UserError('An evidence page could not be read; try again')
         frozen = [{'url': str(p.get('url', ''))[:300], 'excerpt_sha256': str(p.get('excerpt_sha256', ''))[:64], 'full_content_sha256': str(p.get('full_content_sha256', ''))[:64], 'tx': p.get('tx'), 'failed': bool(p.get('failed')), 'content': str(p.get('content', ''))[:6000]} for p in result.get('frozen') or []][:8]
+        if not frozen:
+            raise gl.vm.UserError('The evidence could not be read; try again')
         claimed = self._claimed_by_others(trade_id, frozen)
-        ea = _leg_eval(frozen, legs['a'], created, grace, claimed)
-        eb = _leg_eval(frozen, legs['b'], created, grace, claimed)
+        ea = _leg_eval(frozen, legs['a'], created, grace, claimed, hosts)
+        eb = _leg_eval(frozen, legs['b'], created, grace, claimed, hosts)
         if not (_leg_final(ea, legs['a'], grace, now) and _leg_final(eb, legs['b'], grace, now)):
             raise gl.vm.UserError('A leg is not final yet: it is neither proven nor past its deadline and grace window')
+        gave_up = now > self._resolution_deadline(trade)
+        for name, ev in (('a', ea), ('b', eb)):
+            question = _open_question(frozen, legs[name], ev)
+            if question == 'failed' and (not gave_up):
+                raise gl.vm.UserError('An evidence page could not be read; try again')
+            if question == 'unconfirmed' and now <= self._last_cutoff(trade) + datetime.timedelta(seconds=self.EVIDENCE_GRACE_SECONDS):
+                raise gl.vm.UserError('An explorer does not show a submitted transaction yet; try again after the evidence grace period')
         outcome = _derive(ea['status'], eb['status'])
         self._claim_pair(trade, (ea['status'], eb['status']), ea, eb)
         trade['tier1_outcome'] = outcome
@@ -823,8 +890,7 @@ class TwinLegTestnet(gl.Contract):
         trade = self._load(trade_id)
         if trade['status'] != 'evidence_locked':
             raise gl.vm.UserError(f"Cannot expire trade in status '{trade['status']}'")
-        base = max(self._parse_iso(trade['evidence_snapshot']['locked_at']), self._last_cutoff(trade))
-        if self._now_utc() <= base + datetime.timedelta(seconds=self.RESOLUTION_TIMEOUT_SECONDS):
+        if self._now_utc() <= self._resolution_deadline(trade) + datetime.timedelta(seconds=self.RESOLUTION_TIMEOUT_SECONDS):
             raise gl.vm.UserError('Tier-1 resolution timeout has not elapsed yet')
         trade['final_outcome'] = 'UNDETERMINED'
         trade['status'] = 'finalized'
@@ -907,7 +973,7 @@ class TwinLegTestnet(gl.Contract):
     def appeal(self, trade_id: str) -> str:
         try:
             return self._appeal(trade_id)
-        except (gl.vm.UserError, ValueError, TypeError, KeyError) as e:
+        except Exception as e:
             return self._bounce(str(e))
 
     def _appeal(self, trade_id):

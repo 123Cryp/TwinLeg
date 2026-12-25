@@ -194,7 +194,9 @@ class CreateTrade(unittest.TestCase):
         self.assertFalse(self.create(bps=5001)["ok"])
         self.assertFalse(self.create(hosts=0)["ok"])
         self.assertFalse(self.create(hosts=3)["ok"])
-        self.assertTrue(self.create(grace=7 * DAY, bps=5000, hosts=2)["ok"])
+        self.assertFalse(self.create(hosts=2)["ok"])
+        two = leg_a(explorers=[EVM_HOST, "explorer.example.org"]), leg_b(explorers=[BTC_EXPLORER, "btc.example.net/signet"])
+        self.assertTrue(self.create(a=two[0], b=two[1], grace=7 * DAY, bps=5000, hosts=2)["ok"])
 
     def test_terms_length_limit(self):
         self.assertFalse(self.create(terms="x" * 2001)["ok"])

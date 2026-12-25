@@ -129,15 +129,6 @@ class Recovery(unittest.TestCase):
         c.expire_unevidenced(tid)
         self.assertEqual(trade(c, tid)["status"], "evidence_locked")
 
-    def test_expire_unevidenced_with_unlockable_evidence_closes(self):
-        c = make_contract()
-        tid = open_trade(c, hosts=2)
-        set_caller(PARTY_A)
-        c.submit_evidence(tid, [evm_url()])
-        set_now(10 * DAY)
-        c.expire_unevidenced(tid)
-        self.assertEqual(trade(c, tid)["final_outcome"], "UNDETERMINED")
-
     def test_expire_unresolved_after_the_timeout(self):
         c = make_contract()
         tid = open_trade(c)
@@ -146,7 +137,7 @@ class Recovery(unittest.TestCase):
         set_caller(STRANGER)
         with self.assertRaises(gl.vm.UserError):
             c.expire_unresolved(tid)
-        set_now(3 * HOUR + TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 10)
+        set_now(3 * HOUR + 2 * TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 10)
         c.expire_unresolved(tid)
         self.assertEqual(trade(c, tid)["final_outcome"], "UNDETERMINED")
         self.assertEqual(int(c.get_pending_withdrawal(PARTY_A)), 1000)
@@ -156,7 +147,7 @@ class Recovery(unittest.TestCase):
         tid = open_trade(c)
         lock_with(c, tid, URLS)
         with self.assertRaises(gl.vm.UserError):
-            resolve(c, tid, {evm_url(): "", btc_url(): btc_tx(at=2 * HOUR)}, 20 * DAY)
+            resolve(c, tid, {evm_url(): "", btc_url(): btc_tx(at=2 * HOUR)}, 3 * HOUR + 60)
         set_now(20 * DAY)
         c.expire_unresolved(tid)
         self.assertEqual(trade(c, tid)["status"], "finalized")

@@ -36,9 +36,9 @@ New, and the reason this is not a reskin:
 | `deadline` | ISO time, between 1 hour and 30 days from now, one per leg |
 | `explorers` | 1-3 entries, `host` or `mempool.space/signet`; exact host match only |
 
-One open swap per recipient: two live trades may not anchor a payment to the same recipient in the same asset on the same chain (the amount does not matter). A trade holds its two anchors until it is finalized or cancelled, or, while unaccepted, until it can no longer be accepted. Without this rule a third party could open a look-alike trade on someone else's recipient, resolve it first with the real payment, claim that payment, and leave the real trade looking unpaid. A conflicting `create_trade` is refunded with an error asking for a fresh receiving address.
+One open swap per recipient: two live trades may not anchor a payment to the same recipient in the same asset (neither the amount nor the free-text chain label matters). A trade holds its two anchors until it is finalized or cancelled, or, while unaccepted, until it can no longer be accepted. Without this rule a third party could open a look-alike trade on someone else's recipient, resolve it first with the real payment, claim that payment, and leave the real trade looking unpaid. A conflicting `create_trade` is refunded with an error asking for a fresh receiving address.
 
-Explorer rules: no two entries of one leg may share a registrable domain; the two legs may not share an explorer; an evidence URL must be https, have no credentials, port, query or fragment, use the exact transaction API path of the leg's family with a lowercase id, and (Bitcoin) carry the network prefix recorded for that explorer. Two URLs for the same transaction, or a repeated URL, reject the submission. `min_evidence_hosts` counts distinct hosts, not URLs.
+Explorer rules: no two entries of one leg may share a registrable domain; the two legs may not share an explorer; an evidence URL must be https, have no credentials, port, query or fragment, use the exact transaction API path of the leg's family with a lowercase id, and (Bitcoin) carry the network prefix recorded for that explorer. Two URLs for the same transaction on one explorer, or a repeated URL, reject the submission. `min_evidence_hosts` counts distinct hosts, not URLs. With 2, each leg must list two explorers, each submission must cover two, and a leg is proven only when both show the same transaction.
 
 ## 3. Proof, statuses and the outcome table
 
@@ -64,7 +64,7 @@ Outcome table (`_derive`), with A's status first:
 
 Lateness never creates a breach by itself; an unpaid leg does, but only once it is final.
 
-No proof window is ever shortened. One-sided evidence cannot be locked until both legs' deadlines plus grace have passed and the evidence grace has run, so a party that pays late but inside its grace window can still file its proof. `expire_unresolved` counts its timeout from the later of the lock time and the last leg cutoff, so an early lock cannot be turned into an early void. An appeal can only widen a leg that was not proven; it never makes a proven leg unproven.
+No proof window is ever shortened. One-sided evidence cannot be locked until both legs' deadlines plus grace have passed and the evidence grace has run, so a party that pays late but inside its grace window can still file its proof. `expire_unresolved` counts its two timeouts from the later of the lock time and the last leg cutoff, so an early lock cannot be turned into an early void. An appeal can only widen a leg that was not proven; it never makes a proven leg unproven.
 
 Finality (the no-early-escape rule): a leg is final when it is proven, or when its deadline plus `late_grace_seconds` has passed. `resolve_tier1` records an outcome only when both legs are final. Until then the call reverts and the trade stays `evidence_locked`, so a party that has not had its full time cannot be declared in breach, and a party cannot void the trade early to recover its stake.
 
@@ -72,9 +72,15 @@ Finality (the no-early-escape rule): a leg is final when it is proven, or when i
 
 Inside the non-deterministic block each validator fetches every locked URL, freezes it and evaluates both legs with no claims. Everything is caught inside the block and returned as values. Validators must agree exactly on: the fetch-failure flag, the status of both legs (with the proving transaction keys), and the evidence manifest `[url, excerpt_sha256, tx facts, failed]` of every page. They also check that the leader's stored pages are exactly the pages its manifest describes. The model's short note is the only field allowed to differ.
 
-A page is frozen as its canonical parsed facts (success, time, recipients, payers, raw amounts, decimals, token), not the raw JSON, so volatile fields such as a confirmation counter cannot break consensus. The hash of each whole page is kept in the evidence root for audit only.
+A page is frozen as its canonical parsed facts (success, time, and only the transfers to a leg's recipient), not the raw JSON. Volatile fields such as a confirmation counter cannot break consensus, and a link to a huge unrelated transaction cannot exceed the size validators accept. The hash of each whole page is kept in the evidence root for audit only.
 
-A fetch failure never becomes a breach: if any page cannot be read the resolve call reverts and can be retried; `expire_unresolved` ends it after 7 days with stakes returned.
+Each page ends in one of three states:
+
+- record: the transaction named by the URL.
+- absent: the explorer explicitly answers not found (HTTP 404 or 422, or its not-found message). The leg stays unproven, but a breach is ruled only after the evidence grace period, so explorer lag right after a deadline cannot hurt a party that paid.
+- failed: anything else (timeout, server error, rate limit, a page that is not the record). It blocks the ruling while it could still improve a leg, and can be retried.
+
+Failed pages block for at most 7 days after the last cutoff. After that `resolve_tier1` rules without them; otherwise a party that never paid could void its breach with a link that never loads. `expire_unresolved` opens 7 days later, only for validators that never agree, and returns both stakes.
 
 After consensus the contract applies the ledger (claims are contract state, so every validator sees the same ones) and the finality rule, then stores the frozen evidence and its root.
 
@@ -99,7 +105,7 @@ Payable calls (`create_trade`, `accept_trade`, `appeal`, `register_juror`) valid
 |---|---|
 | created | `cancel_trade` (party A) |
 | open, no evidence locked | `expire_unevidenced` (locks if it can, else UNDETERMINED) |
-| evidence_locked, Tier 1 never agrees | `expire_unresolved` after 7 days |
+| evidence_locked, Tier 1 never agrees | `resolve_tier1` ignores unreadable pages after 7 days, `expire_unresolved` after 14 days |
 | tier1_resolved | `finalize_unappealed` after the appeal window |
 | appeal_filed or appealed, cannot finalize | `expire_stuck_appeal` after 7 days |
 | appealed, reveals done | `finalize_jury` |
@@ -113,7 +119,10 @@ Every deadline check goes through `_now_utc()`, which reads `gl.message_raw["dat
 ## 8. Known limitations
 
 - The contract cannot know who controls an address. Party B must check that leg A's recipient is an address B controls, and party A the same for leg B. The app asks for this confirmation at acceptance.
-- One live swap per recipient and asset per chain. A market maker reusing one deposit address must finish one swap before opening the next, or use a new address. Someone who opens a swap on a recipient first can block that recipient for others until their swap ends; the blocked party is refunded and can use another address.
+- One live swap per recipient and asset, across all chains. A market maker reusing one deposit address must finish one swap before opening the next, or use a new address. Someone who opens a swap on a recipient first can block that recipient for others until their swap ends; the blocked party is refunded and can use another address.
+- One transaction proves one leg. A batch payment that covers two trades in one transaction proves only the first one resolved; pay each leg in its own transaction.
+- If every explorer a leg lists is unreachable for 7 days after the last cutoff, that leg counts as unproven. List two explorers when that matters.
+- Blockscout shows a limited number of token transfers in a transaction record; a token payment inside a very large batch may not be visible.
 - `payer` is optional. Without it, any sender paying the recipient the exact amount inside the window proves the leg.
 - Only native-coin and token transfers visible in the explorer record count. A payment forwarded by a contract as an internal transfer is not seen.
 - Bitcoin time is the block time, which miners set loosely (it can differ from wall-clock time by up to about two hours). Give Bitcoin legs a grace window. One confirmation is required; deeper confirmation depth is not checked.

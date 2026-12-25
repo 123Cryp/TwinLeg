@@ -127,7 +127,7 @@ class ProofWindowIsNeverShortened(unittest.TestCase):
         set_now(HOUR + TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 1)
         with self.assertRaises(gl.vm.UserError):
             c.expire_unresolved(tid)
-        set_now(far + HOUR + TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 1)
+        set_now(far + HOUR + 2 * TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 1)
         c.expire_unresolved(tid)
         self.assertEqual(trade(c, tid)["final_outcome"], "UNDETERMINED")
 

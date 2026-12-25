@@ -11,7 +11,7 @@ A dispute protocol for a two-leg cross-chain OTC swap, built as one GenLayer Int
 5. Settlement follows a fixed table: both on time returns the stakes; one leg late moves a pre-agreed penalty; one leg missing after its grace window is a breach and the other party takes both stakes; neither leg proven returns the stakes.
 6. Either party can appeal when the frozen evidence supports another outcome. A staked, commit-reveal jury votes only among outcomes the evidence supports.
 
-Each recipient address can back only one open swap per asset and chain, so nobody can claim your payment with a look-alike swap.
+Each recipient address can back only one open swap per asset, so nobody can claim your payment with a look-alike swap.
 
 Outcomes: `COMPLETED`, `PARTIAL_A_LATE`, `PARTIAL_B_LATE`, `PARTIAL_BOTH_LATE`, `BREACHED_A`, `BREACHED_B`, `UNDETERMINED`.
 

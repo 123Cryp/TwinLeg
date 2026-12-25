@@ -41,7 +41,7 @@ class EvmParser(unittest.TestCase):
         big = [token_tt(value="9" * 4000)] * 50
         self.assertEqual(m._extract_evm(evm_tx(value="0", token_transfers=big))["transfers"], [])
         many = [token_tt()] * 50
-        self.assertLessEqual(len(m._extract_evm(evm_tx(value="0", token_transfers=many))["transfers"]), 20)
+        self.assertEqual(len(m._extract_evm(evm_tx(value="0", token_transfers=many))["transfers"]), 50)
 
     def test_negative_and_fractional_amounts_dropped(self):
         for v in ("-5", "1.5", "0x10", "١٢٣"):
