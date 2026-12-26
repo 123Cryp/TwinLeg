@@ -36,7 +36,7 @@ New, and the reason this is not a reskin:
 | `deadline` | ISO time, between 1 hour and 30 days from now, one per leg |
 | `explorers` | 1-3 entries, `host` or `mempool.space/signet`; exact host match only |
 
-One open swap per recipient: two live trades may not anchor a payment to the same recipient in the same asset (neither the amount nor the free-text chain label matters). A trade holds its two anchors until it is finalized or cancelled, or, while unaccepted, until it can no longer be accepted. Without this rule a third party could open a look-alike trade on someone else's recipient, resolve it first with the real payment, claim that payment, and leave the real trade looking unpaid. A conflicting `create_trade` is refunded with an error asking for a fresh receiving address.
+One open swap per recipient: two live trades may not anchor a payment to the same recipient in the same asset (neither the amount nor the free-text chain label matters). A trade holds its two anchors until it is finalized or cancelled, or, while unaccepted, until its first leg deadline. Without this rule a third party could open a look-alike trade on someone else's recipient, resolve it first with the real payment, claim that payment, and leave the real trade looking unpaid. A conflicting `create_trade` is refunded with an error asking for a fresh receiving address.
 
 Explorer rules: no two entries of one leg may share a registrable domain; the two legs may not share an explorer; an evidence URL must be https, have no credentials, port, query or fragment, use the exact transaction API path of the leg's family with a lowercase id, and (Bitcoin) carry the network prefix recorded for that explorer. Two URLs for the same transaction on one explorer, or a repeated URL, reject the submission. `min_evidence_hosts` counts distinct hosts, not URLs. With 2, each leg must list two explorers, each submission must cover two, and a leg is proven only when both show the same transaction.
 
@@ -86,11 +86,11 @@ After consensus the contract applies the ledger (claims are contract state, so e
 
 ## 5. Tier 2: a jury that can only choose what the evidence supports
 
-`_admissible(ea, eb)` is the strict outcome plus every outcome reachable by accepting a near-miss for a leg that was not proven: a wrong amount inside the window counts as `on_time`, a wrong amount inside the grace window or an exact amount after it counts as `late`. A leg with no matching record never widens.
+`_admissible(ea, eb)` is the strict outcome plus every outcome reachable by accepting a near-miss for a leg that was not proven: a wrong amount inside the window counts as `on_time`, a wrong amount inside the grace window or an exact amount after it counts as `late`. A leg with no matching record never widens, and neither does a payment below 99% of the agreed amount.
 
 - `appeal` is refused (and refunded) when the admissible set is only the strict outcome: the frozen evidence leaves nothing to decide.
 - Jurors can reveal only outcomes in the admissible set.
-- A majority for the strict outcome needs no further check. A majority for any other outcome needs the frozen evidence to re-hash to its root, the outcome to be admissible, and a validator-run reading of the trade terms (`_lenient_check`) whose boolean answer must match exactly. On failure Tier 1 stands, nobody is slashed for disagreeing, and the bond is returned.
+- A majority for the strict outcome needs no further check. A majority for any other outcome needs the frozen evidence to re-hash to its root, the outcome to be admissible, and a validator-run reading of the trade terms (`_lenient_check`, which is given the agreed and the paid amount, the deadline and the payment time) whose boolean answer must match exactly. On failure Tier 1 stands, nobody is slashed for disagreeing, and the bond is returned.
 - On success the near-miss transactions are claimed so no other trade can reuse them.
 
 Jury mechanics are carried over from TradeAnchor: pool snapshot at acceptance, holds so nobody can unstake to dodge a case, parties excluded, stake-weighted integer draw from the drand round fixed at appeal time, commit hash bound to juror and case, slashing for wrong votes and non-reveals, forfeited bond paid to the verified majority.
@@ -120,6 +120,9 @@ Every deadline check goes through `_now_utc()`, which reads `gl.message_raw["dat
 
 - The contract cannot know who controls an address. Party B must check that leg A's recipient is an address B controls, and party A the same for leg B. The app asks for this confirmation at acceptance.
 - One live swap per recipient and asset, across all chains. A market maker reusing one deposit address must finish one swap before opening the next, or use a new address. Someone who opens a swap on a recipient first can block that recipient for others until their swap ends; the blocked party is refunded and can use another address.
+- Party B must accept at least 30 minutes before party A's deadline, so it cannot accept in the last second and leave party A no time to pay. Party A is not notified by the contract; for a Bitcoin leg A choose a much longer deadline, since a block can take longer than 30 minutes.
+- A leg must be paid in one transaction. Partial payments are not added together: two halves each fall under the 99% floor, so the leg counts as unpaid and there is nothing to appeal.
+- An accepted near-miss settles like a full payment. The shortfall (up to 1% of the amount) is not compensated; the parties' terms, the jury and the model reading are the only guard.
 - One transaction proves one leg. A batch payment that covers two trades in one transaction proves only the first one resolved; pay each leg in its own transaction.
 - If every explorer a leg lists is unreachable for 7 days after the last cutoff, that leg counts as unproven. List two explorers when that matters.
 - Blockscout shows a limited number of token transfers in a transaction record; a token payment inside a very large batch may not be visible.

@@ -135,6 +135,10 @@ textarea{min-height:88px;resize:vertical}
 .kv div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding:6px 0}
 .kv div:first-child{border-top:0}
 .kv span:first-child{color:var(--text2)}
+.kv div>span:first-child{flex:none;max-width:60%}
+.logo,#walletText{white-space:nowrap}
+.icon-btn{flex:none}
+@media (max-width:359px){.top .pill-wallet{padding:0 8px;font-size:12px}#walletDot{display:none}.top .logo{font-size:16px;gap:6px}.top .logo svg{width:24px;height:24px}}
 .kv span:last-child{text-align:right}
 .empty{text-align:center;color:var(--text2);padding:24px 8px}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--sig);border-radius:50%;animation:sp .8s linear infinite;margin-right:8px;vertical-align:-2px}
@@ -272,6 +276,18 @@ function ago(iso) {
   return Math.floor(s / 86400) + " d ago";
 }
 const fmtTime = (iso) => { try { return new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); } catch (e) { return String(iso); } };
+
+function acceptUntil(t, cfg) {
+  const a = new Date(t.legs.a.deadline).getTime() - Number(cfg.accept_lead_seconds || 0) * 1000;
+  return new Date(Math.min(a, new Date(t.legs.b.deadline).getTime()));
+}
+function timeLeft(date) {
+  const m = Math.max(0, Math.floor((date.getTime() - Date.now()) / 60000));
+  if (m < 1) return "less than a minute left";
+  if (m < 120) return `${m} min left`;
+  return m < 2880 ? `${Math.floor(m / 60)} h left` : `${Math.floor(m / 1440)} d left`;
+}
+const minutesText = (s) => (Number(s || 0) < 60 ? `${Number(s || 0)} seconds` : `${Math.round(Number(s) / 60)} minutes`);
 
 /* ---------- units ---------- */
 function parseUnits(text, decimals) {
@@ -770,12 +786,27 @@ async function renderTrade(id) {
   });
   const S = t.status;
   if (S === "created") {
-    if (isB) add(call("Match stake and accept", "accept_trade", [id], BigInt(t.stake_amount), [["Stake", gen(t.stake_amount) + " GEN"], ["Leg A recipient", short(t.legs.a.recipient)], ["Leg B recipient", short(t.legs.b.recipient)]]));
-    if (isB) add(h("div", { class: "note", text: "Before accepting, check that the leg A recipient is an address party A controls and the leg B recipient is yours." }));
+    const until = acceptUntil(t, cfg), closed = Date.now() > until.getTime();
+    add(h("div", { class: "msg " + (closed ? "warn" : "info"), id: "acceptLimit" },
+      h("b", { text: closed ? "Acceptance has closed" : `Accept before ${fmtTime(until)} (${timeLeft(until)})` }),
+      h("span", { text: closed
+        ? `The limit was ${fmtTime(until)}. ${isA ? "Cancel the swap to get your stake back." : "Party A can cancel this swap and create a new one. Do not send the stake."}`
+        : `After that the contract refuses the stake and credits it back, because party A needs at least ${minutesText(cfg.accept_lead_seconds)} to pay leg A.` })));
+    if (isB && !closed) {
+      add(h("div", { class: "note", text: "Before accepting, check that the leg A recipient is your own address (you receive leg A) and that the leg B recipient belongs to party A." }));
+      add(actionBtn("Match stake and accept", async () => {
+        if (Date.now() > acceptUntil(t, cfg).getTime()) { renderTrade(id); return; }
+        const r = await sendTx(out, "Match stake and accept", "accept_trade", [id], BigInt(t.stake_amount), { confirm: { title: "Match stake and accept", rows: [
+          ["Stake", gen(t.stake_amount) + " GEN"], ["Accept before", `${fmtTime(until)} (${timeLeft(until)})`],
+          ["You receive leg A at", short(t.legs.a.recipient)], ["You pay leg B to", short(t.legs.b.recipient)], ["Your deadline for leg B", fmtTime(t.legs.b.deadline)]] } });
+        if (r) renderTrade(id);
+      }, "primary"));
+    }
     if (isA) add(call("Cancel swap", "cancel_trade", [id], 0n, [["Refund", gen(t.stake_amount) + " GEN"]]));
     if (!isA && !isB) add(h("p", { class: "muted", text: "Waiting for party B to match the stake." }));
   }
   if (S === "open") {
+    if (isA || isB) add(h("div", { class: "note", text: "Pay the exact amount in one transaction. Split payments are not added together." }));
     const ta = h("textarea", { placeholder: "One explorer link per line. Up to " + cfg.max_urls_per_party + ". Use the API form, for example https://base-sepolia.blockscout.com/api/v2/transactions/0x..." });
     if (isA || isB) {
       add(h("label", null, "Your evidence links", ta));

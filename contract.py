@@ -478,6 +478,9 @@ def _frozen_intact(pages, root):
     return bool(pages) and _evidence_root(pages) == root
 
 
+NEAR_MISS_MIN_BPS = 9900
+
+
 def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
     """Deterministic, integer-only evaluation of ONE leg against frozen
     transaction records. A record counts when it is a successful
@@ -489,11 +492,15 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
     those records are ignored. With `hosts` above 1 the same transaction
     must be shown by that many different explorers of the leg.
 
-    Returns {"status", "tx", "lenient", "lenient_tx", "seen"}:
+    A near-miss must reach NEAR_MISS_MIN_BPS of the agreed amount, so a dust
+    payment never opens a way to a better outcome.
+
+    Returns {"status", "tx", "lenient", "lenient_tx", "seen", "paid"}:
       status   on_time | late | none (exact amount only)
       lenient  statuses a jury MAY accept instead of `none`: "on_time"
                for a wrong amount inside the deadline, "late" for a wrong
-               amount inside the grace window or an exact amount after it."""
+               amount inside the grace window or an exact amount after it
+      paid     what each counted transaction paid and when"""
     kind = leg["kind"]
     want_amount = int(leg["amount"])
     deadline = _parse_utc(leg["deadline"])
@@ -501,6 +508,7 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
     grace_end = deadline + datetime.timedelta(seconds=int(grace_seconds))
     found = {"on_time": [], "late": [], "lenient_on_time": [], "lenient_late": []}
     seen = 0
+    paid = {}
     for p in pages:
         tx = p.get("tx")
         if not tx or not tx.get("ok") or tx.get("kind") != kind:
@@ -525,7 +533,10 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
         if not matched or key in claimed:
             continue
         seen += 1
+        paid[key] = {"amount": str(total), "at": when.isoformat()}
         exact = total == want_amount
+        if total * 10_000 < want_amount * NEAR_MISS_MIN_BPS:
+            continue
         if when <= deadline:
             found["on_time" if exact else "lenient_on_time"].append(key)
         elif when <= grace_end:
@@ -551,6 +562,7 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
         "lenient": lenient,
         "lenient_tx": lenient_tx,
         "seen": seen,
+        "paid": paid,
     }
 
 
@@ -742,6 +754,7 @@ class TwinLeg(gl.Contract):
 
     MIN_STAKE = u256(10 ** 15)
     MIN_LEAD_SECONDS = 3600
+    ACCEPT_LEAD_SECONDS = 1800
     MAX_LEAD_SECONDS = 30 * 24 * 3600
     MAX_GRACE_SECONDS = 7 * 24 * 3600
     MAX_PENALTY_BPS = 5000
@@ -1049,6 +1062,8 @@ class TwinLeg(gl.Contract):
         first_deadline = min(self._parse_iso(trade["legs"]["a"]["deadline"]), self._parse_iso(trade["legs"]["b"]["deadline"]))
         if now > first_deadline:
             raise gl.vm.UserError("A leg deadline has passed; the trade can no longer be accepted")
+        if (self._parse_iso(trade["legs"]["a"]["deadline"]) - now).total_seconds() < self.ACCEPT_LEAD_SECONDS:
+            raise gl.vm.UserError("Too late to accept: party_a would not have enough time left to pay")
         expected = int(trade["stake_amount"])
         if int(gl.message.value) != expected:
             raise gl.vm.UserError(f"Must send exactly {expected} wei of GEN to accept (matching party_a's stake)")
@@ -1913,8 +1928,14 @@ class TwinLeg(gl.Contract):
         if majority_outcome != trade["tier1_outcome"]:
             terms = trade["trade_terms"]
             legs_public = trade["legs"]
-            facts = {"a": {"strict": ea["status"], "accepted": pair[0], "lenient": ea["lenient"]},
-                     "b": {"strict": eb["status"], "accepted": pair[1], "lenient": eb["lenient"]}}
+            facts = {}
+            for name, ev, accepted in (("a", ea, pair[0]), ("b", eb, pair[1])):
+                leg = legs_public[name]
+                tx = ev["tx"] if ev["status"] == accepted else ev["lenient_tx"].get(accepted, "")
+                payment = ev["paid"].get(tx, {})
+                facts[name] = {"strict": ev["status"], "accepted": accepted, "lenient": ev["lenient"],
+                               "agreed_amount": leg["amount"], "paid_amount": payment.get("amount", "0"),
+                               "deadline": leg["deadline"], "paid_at": payment.get("at", "")}
 
             def _judge():
                 return _lenient_check(terms, legs_public, facts, majority_outcome)
@@ -1966,6 +1987,7 @@ class TwinLeg(gl.Contract):
             "min_stake": str(int(self.MIN_STAKE)),
             "min_juror_stake": str(int(self.MIN_JUROR_STAKE)),
             "min_lead_seconds": self.MIN_LEAD_SECONDS,
+            "accept_lead_seconds": self.ACCEPT_LEAD_SECONDS,
             "max_lead_seconds": self.MAX_LEAD_SECONDS,
             "max_grace_seconds": self.MAX_GRACE_SECONDS,
             "max_penalty_bps": self.MAX_PENALTY_BPS,

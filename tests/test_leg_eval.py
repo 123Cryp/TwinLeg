@@ -62,7 +62,7 @@ class LegEvalEvm(unittest.TestCase):
         self.assertEqual(c["lenient"], [])
 
     def test_wrong_amount_inside_window_is_lenient_on_time(self):
-        for value in ("999", "1001", "1"):
+        for value in ("999", "1001", "990"):
             r = ev(L(), [evm_tx(value=value, at=HOUR)])
             self.assertEqual((r["status"], r["lenient"]), ("none", ["on_time"]), value)
 

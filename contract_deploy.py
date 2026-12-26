@@ -350,6 +350,7 @@ def _frozen_intact(pages, root):
         if hashlib.sha256(str(p.get('content', '')).encode('utf-8', 'ignore')).hexdigest() != p.get('excerpt_sha256'):
             return False
     return bool(pages) and _evidence_root(pages) == root
+NEAR_MISS_MIN_BPS = 9900
 
 def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
     kind = leg['kind']
@@ -359,6 +360,7 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
     grace_end = deadline + datetime.timedelta(seconds=int(grace_seconds))
     found = {'on_time': [], 'late': [], 'lenient_on_time': [], 'lenient_late': []}
     seen = 0
+    paid = {}
     for p in pages:
         tx = p.get('tx')
         if not tx or not tx.get('ok') or tx.get('kind') != kind:
@@ -383,7 +385,10 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
         if not matched or key in claimed:
             continue
         seen += 1
+        paid[key] = {'amount': str(total), 'at': when.isoformat()}
         exact = total == want_amount
+        if total * 10000 < want_amount * NEAR_MISS_MIN_BPS:
+            continue
         if when <= deadline:
             found['on_time' if exact else 'lenient_on_time'].append(key)
         elif when <= grace_end:
@@ -403,7 +408,7 @@ def _leg_eval(pages, leg, created_iso, grace_seconds, claimed, hosts=1):
         if found['lenient_late']:
             lenient.append('late')
             lenient_tx['late'] = found['lenient_late'][0]
-    return {'status': status, 'tx': found[status][0] if status != 'none' else '', 'lenient': lenient, 'lenient_tx': lenient_tx, 'seen': seen}
+    return {'status': status, 'tx': found[status][0] if status != 'none' else '', 'lenient': lenient, 'lenient_tx': lenient_tx, 'seen': seen, 'paid': paid}
 
 def _derive(sa, sb) -> str:
     a_ok = sa in PROVEN
@@ -493,6 +498,7 @@ class _Payee:
 class TwinLeg(gl.Contract):
     MIN_STAKE = u256(10 ** 15)
     MIN_LEAD_SECONDS = 3600
+    ACCEPT_LEAD_SECONDS = 1800
     MAX_LEAD_SECONDS = 30 * 24 * 3600
     MAX_GRACE_SECONDS = 7 * 24 * 3600
     MAX_PENALTY_BPS = 5000
@@ -715,6 +721,8 @@ class TwinLeg(gl.Contract):
         first_deadline = min(self._parse_iso(trade['legs']['a']['deadline']), self._parse_iso(trade['legs']['b']['deadline']))
         if now > first_deadline:
             raise gl.vm.UserError('A leg deadline has passed; the trade can no longer be accepted')
+        if (self._parse_iso(trade['legs']['a']['deadline']) - now).total_seconds() < self.ACCEPT_LEAD_SECONDS:
+            raise gl.vm.UserError('Too late to accept: party_a would not have enough time left to pay')
         expected = int(trade['stake_amount'])
         if int(gl.message.value) != expected:
             raise gl.vm.UserError(f"Must send exactly {expected} wei of GEN to accept (matching party_a's stake)")
@@ -1337,7 +1345,12 @@ class TwinLeg(gl.Contract):
         if majority_outcome != trade['tier1_outcome']:
             terms = trade['trade_terms']
             legs_public = trade['legs']
-            facts = {'a': {'strict': ea['status'], 'accepted': pair[0], 'lenient': ea['lenient']}, 'b': {'strict': eb['status'], 'accepted': pair[1], 'lenient': eb['lenient']}}
+            facts = {}
+            for name, ev, accepted in (('a', ea, pair[0]), ('b', eb, pair[1])):
+                leg = legs_public[name]
+                tx = ev['tx'] if ev['status'] == accepted else ev['lenient_tx'].get(accepted, '')
+                payment = ev['paid'].get(tx, {})
+                facts[name] = {'strict': ev['status'], 'accepted': accepted, 'lenient': ev['lenient'], 'agreed_amount': leg['amount'], 'paid_amount': payment.get('amount', '0'), 'deadline': leg['deadline'], 'paid_at': payment.get('at', '')}
 
             def _judge():
                 return _lenient_check(terms, legs_public, facts, majority_outcome)
@@ -1378,7 +1391,7 @@ class TwinLeg(gl.Contract):
 
     @gl.public.view
     def get_config(self) -> str:
-        return json.dumps({'min_stake': str(int(self.MIN_STAKE)), 'min_juror_stake': str(int(self.MIN_JUROR_STAKE)), 'min_lead_seconds': self.MIN_LEAD_SECONDS, 'max_lead_seconds': self.MAX_LEAD_SECONDS, 'max_grace_seconds': self.MAX_GRACE_SECONDS, 'max_penalty_bps': self.MAX_PENALTY_BPS, 'evidence_window_seconds': self.EVIDENCE_WINDOW_SECONDS, 'evidence_grace_seconds': self.EVIDENCE_GRACE_SECONDS, 'appeal_window_seconds': self.APPEAL_WINDOW_SECONDS, 'commit_window_seconds': self.COMMIT_WINDOW_SECONDS, 'reveal_window_seconds': self.REVEAL_WINDOW_SECONDS, 'jury_size': self.JURY_SIZE, 'appeal_bond_bps': self.APPEAL_BOND_BPS, 'max_urls_per_party': self.MAX_URLS_PER_PARTY, 'outcomes': list(VALID_OUTCOMES)}, sort_keys=True)
+        return json.dumps({'min_stake': str(int(self.MIN_STAKE)), 'min_juror_stake': str(int(self.MIN_JUROR_STAKE)), 'min_lead_seconds': self.MIN_LEAD_SECONDS, 'accept_lead_seconds': self.ACCEPT_LEAD_SECONDS, 'max_lead_seconds': self.MAX_LEAD_SECONDS, 'max_grace_seconds': self.MAX_GRACE_SECONDS, 'max_penalty_bps': self.MAX_PENALTY_BPS, 'evidence_window_seconds': self.EVIDENCE_WINDOW_SECONDS, 'evidence_grace_seconds': self.EVIDENCE_GRACE_SECONDS, 'appeal_window_seconds': self.APPEAL_WINDOW_SECONDS, 'commit_window_seconds': self.COMMIT_WINDOW_SECONDS, 'reveal_window_seconds': self.REVEAL_WINDOW_SECONDS, 'jury_size': self.JURY_SIZE, 'appeal_bond_bps': self.APPEAL_BOND_BPS, 'max_urls_per_party': self.MAX_URLS_PER_PARTY, 'outcomes': list(VALID_OUTCOMES)}, sort_keys=True)
 
     @gl.public.view
     def get_stats(self) -> str:

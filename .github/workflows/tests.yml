@@ -1,6 +1,7 @@
 name: Offline test suite
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
