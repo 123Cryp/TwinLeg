@@ -96,10 +96,20 @@ class SubmitEvidenceRules(unittest.TestCase):
         with self.assertRaises(gl.vm.UserError):
             self.submit([evm_url()], STRANGER)
 
-    def test_rejects_second_submission_by_same_party(self):
+    def test_a_party_may_add_links_until_the_window_ends(self):
         self.submit([evm_url()])
+        self.submit([btc_url()], PARTY_B)
+        self.submit([evm_url(TXA2)])
+        t = trade(self.c, self.tid)
+        self.assertEqual(t["evidence_snapshot"]["source_urls"], sorted([evm_url(), evm_url(TXA2), btc_url()]))
         with self.assertRaises(gl.vm.UserError):
-            self.submit([evm_url(TXA2)])
+            self.submit([evm_url()])
+        self.submit([evm_url(TXA3), evm_url("0x" + "e4" * 32)])
+        with self.assertRaises(gl.vm.UserError):
+            self.submit([evm_url("0x" + "e5" * 32)])
+        set_now(3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1)
+        with self.assertRaises(gl.vm.UserError):
+            self.submit([btc_url("ef" * 32)], PARTY_B)
 
     def test_rejects_empty(self):
         with self.assertRaises(gl.vm.UserError):
@@ -146,7 +156,6 @@ class SubmitEvidenceRules(unittest.TestCase):
     def test_first_submission_does_not_lock(self):
         self.submit([evm_url()])
         self.assertEqual(trade(self.c, self.tid)["status"], "open")
-        self.assertIsNotNone(trade(self.c, self.tid)["evidence_lock_at"])
 
     def test_second_submission_locks(self):
         self.submit([evm_url()])
@@ -155,20 +164,23 @@ class SubmitEvidenceRules(unittest.TestCase):
         self.assertEqual(t["status"], "evidence_locked")
         self.assertEqual(t["evidence_snapshot"]["source_hosts"], ["base-sepolia.blockscout.com", "mempool.space"])
 
-    def test_lock_waits_for_grace(self):
+    def test_lock_waits_for_the_other_party(self):
         self.submit([evm_url()])
         set_caller(STRANGER)
         with self.assertRaises(gl.vm.UserError):
             self.c.lock_evidence(self.tid)
-        set_now(3 * HOUR + DAY + 1)
+        set_now(3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS)
+        with self.assertRaises(gl.vm.UserError):
+            self.c.lock_evidence(self.tid)
+        set_now(3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1)
         self.c.lock_evidence(self.tid)
         self.assertEqual(trade(self.c, self.tid)["status"], "evidence_locked")
 
-    def test_counterparty_cannot_submit_after_grace(self):
+    def test_counterparty_keeps_its_whole_window(self):
         self.submit([evm_url()])
-        set_now(3 * HOUR + DAY + 1)
-        with self.assertRaises(gl.vm.UserError):
-            self.submit([btc_url()], PARTY_B)
+        set_now(3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS)
+        self.submit([btc_url()], PARTY_B)
+        self.assertEqual(trade(self.c, self.tid)["status"], "evidence_locked")
 
     def test_each_submission_needs_min_hosts(self):
         c2 = make_contract()

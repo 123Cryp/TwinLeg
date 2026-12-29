@@ -64,7 +64,7 @@ Outcome table (`_derive`), with A's status first:
 
 Lateness never creates a breach by itself; an unpaid leg does, but only once it is final.
 
-No proof window is ever shortened. One-sided evidence cannot be locked until both legs' deadlines plus grace have passed and the evidence grace has run, so a party that pays late but inside its grace window can still file its proof. `expire_unresolved` counts its two timeouts from the later of the lock time and the last leg cutoff, so an early lock cannot be turned into an early void. An appeal can only widen a leg that was not proven; it never makes a proven leg unproven.
+No proof window is ever shortened. Each party may file and add links until `evidence_deadline` (3 days after the last leg cutoff), whatever the other party does. When both have submitted, the trade can be resolved early only if both legs are proven on time. Every other outcome (late, breach, undetermined) waits for `evidence_deadline`, because until then a party may still add the link that proves its payment. An appeal can only widen a leg that was not proven; it never makes a proven leg unproven.
 
 Finality (the no-early-escape rule): a leg is final when it is proven, or when its deadline plus `late_grace_seconds` has passed. `resolve_tier1` records an outcome only when both legs are final. Until then the call reverts and the trade stays `evidence_locked`, so a party that has not had its full time cannot be declared in breach, and a party cannot void the trade early to recover its stake.
 
@@ -77,10 +77,10 @@ A page is frozen as its canonical parsed facts (success, time, and only the tran
 Each page ends in one of three states:
 
 - record: the transaction named by the URL.
-- absent: the explorer explicitly answers not found (HTTP 404 or 422, or its not-found message). The leg stays unproven, but a breach is ruled only after the evidence grace period, so explorer lag right after a deadline cannot hurt a party that paid.
-- failed: anything else (timeout, server error, rate limit, a page that is not the record). It blocks the ruling while it could still improve a leg, and can be retried.
+- absent: the explorer explicitly answers not found (HTTP 404 or 422, or its not-found message). The leg stays unproven. No breach is ruled before the evidence window ends, so explorer lag right after a deadline cannot hurt a party that paid.
+- failed: anything else (timeout, server error, rate limit, a page that is not the record). Validators then ask the same explorer for a transaction that cannot exist. If it answers not found, the explorer works and the page is a dead link; otherwise the explorer is down.
 
-Failed pages block for at most 7 days after the last cutoff. After that `resolve_tier1` rules without them; otherwise a party that never paid could void its breach with a link that never loads. `expire_unresolved` opens 7 days later, only for validators that never agree, and returns both stakes.
+An explorer that is down never leads to a ruling against the leg that needs it: `resolve_tier1` reverts and can be retried, and `expire_unresolved` returns both stakes 14 days after the evidence window. A dead link on a working explorer blocks for at most 7 days after the window; after that `resolve_tier1` rules without it, because otherwise a party that never paid could void its breach with a link that never loads.
 
 After consensus the contract applies the ledger (claims are contract state, so every validator sees the same ones) and the finality rule, then stores the frozen evidence and its root.
 
@@ -105,7 +105,7 @@ Payable calls (`create_trade`, `accept_trade`, `appeal`, `register_juror`) valid
 |---|---|
 | created | `cancel_trade` (party A) |
 | open, no evidence locked | `expire_unevidenced` (locks if it can, else UNDETERMINED) |
-| evidence_locked, Tier 1 never agrees | `resolve_tier1` ignores unreadable pages after 7 days, `expire_unresolved` after 14 days |
+| evidence_locked, Tier 1 never agrees | `resolve_tier1` ignores dead links after 7 days, `expire_unresolved` after 14 days |
 | tier1_resolved | `finalize_unappealed` after the appeal window |
 | appeal_filed or appealed, cannot finalize | `expire_stuck_appeal` after 7 days |
 | appealed, reveals done | `finalize_jury` |
@@ -124,7 +124,8 @@ Every deadline check goes through `_now_utc()`, which reads `gl.message_raw["dat
 - A leg must be paid in one transaction. Partial payments are not added together: two halves each fall under the 99% floor, so the leg counts as unpaid and there is nothing to appeal.
 - An accepted near-miss settles like a full payment. The shortfall (up to 1% of the amount) is not compensated; the parties' terms, the jury and the model reading are the only guard.
 - One transaction proves one leg. A batch payment that covers two trades in one transaction proves only the first one resolved; pay each leg in its own transaction.
-- If every explorer a leg lists is unreachable for 7 days after the last cutoff, that leg counts as unproven. List two explorers when that matters.
+- If an explorer stays down for 14 days after the evidence window, a leg that depends on it cannot be ruled and both stakes go back, even if one party never paid. Accept only explorers you trust to stay up.
+- A breach is ruled at the earliest 3 days after the last cutoff, because the evidence window is never cut short.
 - Blockscout shows a limited number of token transfers in a transaction record; a token payment inside a very large batch may not be visible.
 - `payer` is optional. Without it, any sender paying the recipient the exact amount inside the window proves the leg.
 - Only native-coin and token transfers visible in the explorer record count. A payment forwarded by a contract as an internal transfer is not seen.

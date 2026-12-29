@@ -295,6 +295,11 @@ def _relevant(tx, legs):
             summed[key] = dict(tr, froms=froms)
     return dict(tx, transfers=[summed[k] for k in sorted(summed)])
 
+def _explorer_answers(url) -> bool:
+    base, _, txid = str(url).rpartition('/')
+    probe = base + '/' + ('0x' + '0' * 64 if txid.startswith('0x') else '0' * 64)
+    return _fetch_page(probe)[1] == 'absent'
+
 def _gather_pages(urls, legs):
     pages = []
     for url in urls:
@@ -305,20 +310,20 @@ def _gather_pages(urls, legs):
         if tx is not None:
             tx = _relevant(tx, legs)
             excerpt = json.dumps(tx, sort_keys=True)
+        elif state == 'absent':
+            excerpt = 'NOT_FOUND'
         else:
-            excerpt = 'NOT_FOUND' if state == 'absent' else 'UNREADABLE'
+            excerpt = 'DEAD_LINK' if _explorer_answers(url) else 'EXPLORER_DOWN'
         pages.append({'url': url, 'excerpt_sha256': hashlib.sha256(excerpt.encode('utf-8', 'ignore')).hexdigest(), 'full_content_sha256': hashlib.sha256(content.encode('utf-8', 'ignore')).hexdigest(), 'tx': tx, 'failed': tx is None and state != 'absent', 'content': excerpt})
     return pages
 
-def _open_question(pages, leg, ev):
+def _unread(pages, leg, ev) -> str:
     if ev['status'] == 'on_time':
         return ''
-    own = [p for p in pages if _url_txid(p.get('url', ''), leg)]
-    if any((p.get('failed') for p in own)):
-        return 'failed'
-    if ev['status'] == 'none' and any((not p.get('tx') or not p['tx'].get('ts') for p in own)):
-        return 'unconfirmed'
-    return ''
+    states = {p.get('content') for p in pages if p.get('failed') and _url_txid(p.get('url', ''), leg)}
+    if not states:
+        return ''
+    return 'DEAD_LINK' if states == {'DEAD_LINK'} else 'EXPLORER_DOWN'
 
 def _manifest(pages):
     return [[p.get('url', ''), p.get('excerpt_sha256', ''), p.get('tx'), bool(p.get('failed'))] for p in pages]
@@ -506,7 +511,6 @@ class TwinLeg(gl.Contract):
     APPEAL_WINDOW_SECONDS = 2 * 24 * 3600
     COMMIT_WINDOW_SECONDS = 2 * 24 * 3600
     REVEAL_WINDOW_SECONDS = 1 * 24 * 3600
-    EVIDENCE_GRACE_SECONDS = 24 * 3600
     MAX_URLS_PER_PARTY = 4
     MAX_URL_LENGTH = 300
     MAX_TEXT_LENGTH = 2000
@@ -602,7 +606,7 @@ class TwinLeg(gl.Contract):
         return last + datetime.timedelta(seconds=int(trade['late_grace_seconds']))
 
     def _resolution_deadline(self, trade: dict) -> datetime.datetime:
-        base = max(self._parse_iso(trade['evidence_snapshot']['locked_at']), self._last_cutoff(trade))
+        base = max(self._parse_iso(trade['evidence_snapshot']['locked_at']), self._parse_iso(trade['evidence_deadline']))
         return base + datetime.timedelta(seconds=self.RESOLUTION_TIMEOUT_SECONDS)
 
     def _anchor_live(self, trade_id: str, now) -> bool:
@@ -699,7 +703,7 @@ class TwinLeg(gl.Contract):
         self.trade_count = u256(int(self.trade_count) + 1)
         for key in keys:
             self.leg_anchors[key] = trade_id
-        trade = {'trade_id': trade_id, 'party_a': party_a, 'party_b': party_b_norm, 'trade_terms': trade_terms.strip(), 'legs': {'a': leg_a, 'b': leg_b}, 'late_grace_seconds': grace, 'late_penalty_bps': penalty, 'min_evidence_hosts': hosts, 'stake_amount': str(int(stake)), 'created_at': now.isoformat(), 'status': 'created', 'evidence_submissions': {}, 'evidence_lock_at': None, 'evidence_snapshot': None, 'tier1_outcome': None, 'tier1_reasoning': None, 'tier1_legs': None, 'tier1_resolved_at': None, 'appeal': None, 'jury': None, 'final_outcome': None, 'final_legs': None, 'payments': {'a': '', 'b': ''}, 'payout_settled': False}
+        trade = {'trade_id': trade_id, 'party_a': party_a, 'party_b': party_b_norm, 'trade_terms': trade_terms.strip(), 'legs': {'a': leg_a, 'b': leg_b}, 'late_grace_seconds': grace, 'late_penalty_bps': penalty, 'min_evidence_hosts': hosts, 'stake_amount': str(int(stake)), 'created_at': now.isoformat(), 'status': 'created', 'evidence_submissions': {}, 'evidence_snapshot': None, 'tier1_outcome': None, 'tier1_reasoning': None, 'tier1_legs': None, 'tier1_resolved_at': None, 'appeal': None, 'jury': None, 'final_outcome': None, 'final_legs': None, 'payments': {'a': '', 'b': ''}, 'payout_settled': False}
         self._save(trade_id, trade)
         return json.dumps({'ok': True, 'trade_id': trade_id}, sort_keys=True)
 
@@ -747,24 +751,21 @@ class TwinLeg(gl.Contract):
     @gl.public.write
     def submit_evidence(self, trade_id: str, source_urls: list) -> str:
         trade = self._load(trade_id)
-        if trade['status'] != 'open':
+        if trade['status'] not in ('open', 'evidence_locked'):
             raise gl.vm.UserError(f"Cannot submit evidence in status '{trade['status']}'")
         key = self._address_to_str(gl.message.sender_address).lower()
         if key not in (trade['party_a'].lower(), trade['party_b'].lower()):
             raise gl.vm.UserError('Only a party to this trade may submit evidence')
         submissions = dict(trade.get('evidence_submissions') or {})
-        if key in submissions:
-            raise gl.vm.UserError('You have already submitted evidence for this trade')
         now = self._now_utc()
         if now > self._parse_iso(trade['evidence_deadline']):
             raise gl.vm.UserError('Evidence window has closed')
-        if trade.get('evidence_lock_at') is not None and now > self._parse_iso(trade['evidence_lock_at']):
-            raise gl.vm.UserError('The counterparty evidence window has closed; call lock_evidence')
         urls = [str(u).strip() for u in source_urls or [] if str(u).strip()]
         if not urls:
             raise gl.vm.UserError('Must submit at least one evidence URL')
+        urls = list(submissions.get(key) or []) + urls
         if len(set(urls)) != len(urls):
-            raise gl.vm.UserError('Duplicate evidence URL in this submission')
+            raise gl.vm.UserError('Duplicate evidence URL')
         if len(urls) > self.MAX_URLS_PER_PARTY:
             raise gl.vm.UserError(f'At most {self.MAX_URLS_PER_PARTY} evidence URLs per party')
         txids = []
@@ -781,8 +782,6 @@ class TwinLeg(gl.Contract):
             raise gl.vm.UserError('Two URLs point at the same transaction on the same explorer')
         submissions[key] = sorted(urls)
         trade['evidence_submissions'] = submissions
-        if trade.get('evidence_lock_at') is None:
-            trade['evidence_lock_at'] = min(self._parse_iso(trade['evidence_deadline']), max(now, self._last_cutoff(trade)) + datetime.timedelta(seconds=self.EVIDENCE_GRACE_SECONDS)).isoformat()
         if len(submissions) == 2:
             self._try_lock_evidence(trade, now)
         self._save(trade_id, trade)
@@ -806,8 +805,8 @@ class TwinLeg(gl.Contract):
         if not submissions:
             raise gl.vm.UserError('No evidence has been submitted yet')
         now = self._now_utc()
-        if len(submissions) < 2 and now <= self._parse_iso(trade['evidence_lock_at']):
-            raise gl.vm.UserError('The counterparty can still submit evidence; try again after the grace period')
+        if len(submissions) < 2 and now <= self._parse_iso(trade['evidence_deadline']):
+            raise gl.vm.UserError('The counterparty can still submit evidence until evidence_deadline')
         if not self._try_lock_evidence(trade, now):
             raise gl.vm.UserError(f"Fewer than {int(trade['min_evidence_hosts'])} distinct evidence hosts; cannot lock")
         self._save(trade_id, trade)
@@ -842,13 +841,14 @@ class TwinLeg(gl.Contract):
         eb = _leg_eval(frozen, legs['b'], created, grace, claimed, hosts)
         if not (_leg_final(ea, legs['a'], grace, now) and _leg_final(eb, legs['b'], grace, now)):
             raise gl.vm.UserError('A leg is not final yet: it is neither proven nor past its deadline and grace window')
-        gave_up = now > self._resolution_deadline(trade)
+        if not ea['status'] == eb['status'] == 'on_time' and now <= self._parse_iso(trade['evidence_deadline']):
+            raise gl.vm.UserError('A leg is not proven on time and its party can still add evidence until evidence_deadline')
         for name, ev in (('a', ea), ('b', eb)):
-            question = _open_question(frozen, legs[name], ev)
-            if question == 'failed' and (not gave_up):
+            unread = _unread(frozen, legs[name], ev)
+            if unread == 'EXPLORER_DOWN':
+                raise gl.vm.UserError('An explorer is not answering, so no ruling is made; try again later')
+            if unread and now <= self._resolution_deadline(trade):
                 raise gl.vm.UserError('An evidence page could not be read; try again')
-            if question == 'unconfirmed' and now <= self._last_cutoff(trade) + datetime.timedelta(seconds=self.EVIDENCE_GRACE_SECONDS):
-                raise gl.vm.UserError('An explorer does not show a submitted transaction yet; try again after the evidence grace period')
         outcome = _derive(ea['status'], eb['status'])
         self._claim_pair(trade, (ea['status'], eb['status']), ea, eb)
         trade['tier1_outcome'] = outcome
@@ -1391,7 +1391,7 @@ class TwinLeg(gl.Contract):
 
     @gl.public.view
     def get_config(self) -> str:
-        return json.dumps({'min_stake': str(int(self.MIN_STAKE)), 'min_juror_stake': str(int(self.MIN_JUROR_STAKE)), 'min_lead_seconds': self.MIN_LEAD_SECONDS, 'accept_lead_seconds': self.ACCEPT_LEAD_SECONDS, 'max_lead_seconds': self.MAX_LEAD_SECONDS, 'max_grace_seconds': self.MAX_GRACE_SECONDS, 'max_penalty_bps': self.MAX_PENALTY_BPS, 'evidence_window_seconds': self.EVIDENCE_WINDOW_SECONDS, 'evidence_grace_seconds': self.EVIDENCE_GRACE_SECONDS, 'appeal_window_seconds': self.APPEAL_WINDOW_SECONDS, 'commit_window_seconds': self.COMMIT_WINDOW_SECONDS, 'reveal_window_seconds': self.REVEAL_WINDOW_SECONDS, 'jury_size': self.JURY_SIZE, 'appeal_bond_bps': self.APPEAL_BOND_BPS, 'max_urls_per_party': self.MAX_URLS_PER_PARTY, 'outcomes': list(VALID_OUTCOMES)}, sort_keys=True)
+        return json.dumps({'min_stake': str(int(self.MIN_STAKE)), 'min_juror_stake': str(int(self.MIN_JUROR_STAKE)), 'min_lead_seconds': self.MIN_LEAD_SECONDS, 'accept_lead_seconds': self.ACCEPT_LEAD_SECONDS, 'max_lead_seconds': self.MAX_LEAD_SECONDS, 'max_grace_seconds': self.MAX_GRACE_SECONDS, 'max_penalty_bps': self.MAX_PENALTY_BPS, 'evidence_window_seconds': self.EVIDENCE_WINDOW_SECONDS, 'appeal_window_seconds': self.APPEAL_WINDOW_SECONDS, 'commit_window_seconds': self.COMMIT_WINDOW_SECONDS, 'reveal_window_seconds': self.REVEAL_WINDOW_SECONDS, 'jury_size': self.JURY_SIZE, 'appeal_bond_bps': self.APPEAL_BOND_BPS, 'max_urls_per_party': self.MAX_URLS_PER_PARTY, 'outcomes': list(VALID_OUTCOMES)}, sort_keys=True)
 
     @gl.public.view
     def get_stats(self) -> str:

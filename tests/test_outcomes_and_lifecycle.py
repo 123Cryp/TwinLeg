@@ -79,7 +79,7 @@ class Scenario(unittest.TestCase):
         if b_at is not None:
             pages[btc_url()] = btc_tx(at=b_at)
         lock_with(c, tid, list(pages) or [evm_url()])
-        late = 3 * HOUR + grace + (TwinLeg.EVIDENCE_GRACE_SECONDS if not pages else 0) + 1
+        late = 3 * HOUR + grace + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1
         resolve(c, tid, {**{evm_url(): "Transaction not found"}, **pages}, resolve_at if resolve_at is not None else late)
         t = trade(c, tid)
         if finalize:
@@ -194,13 +194,15 @@ class PrematureResolution(unittest.TestCase):
     def test_missing_leg_after_grace_resolves_as_breach(self):
         pages = {evm_url(): evm_tx(at=HOUR), btc_url(): "Transaction not found"}
         c, tid = self.setup_trade(pages)
-        t = json.loads(resolve(c, tid, pages, 4 * HOUR + TwinLeg.EVIDENCE_GRACE_SECONDS + 1))
+        t = json.loads(resolve(c, tid, pages, 4 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1))
         self.assertEqual(t["tier1_outcome"], "BREACHED_B")
 
-    def test_late_payment_resolves_without_waiting_for_the_other_leg(self):
+    def test_a_late_payment_is_ruled_only_after_the_evidence_window(self):
         pages = {evm_url(): evm_tx(at=2 * HOUR + 60), btc_url(): btc_tx(at=2 * HOUR)}
         c, tid = self.setup_trade(pages)
-        t = json.loads(resolve(c, tid, pages, 2 * HOUR + 120))
+        with self.assertRaises(gl.vm.UserError):
+            resolve(c, tid, pages, 2 * HOUR + 120)
+        t = json.loads(resolve(c, tid, pages, 3 * HOUR + HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1))
         self.assertEqual(t["tier1_outcome"], "PARTIAL_A_LATE")
 
     def test_resolve_needs_locked_evidence(self):
@@ -271,7 +273,7 @@ class FinalizeAndPaymentClaims(unittest.TestCase):
         lock_with(c, t2, URLS)
         with self.assertRaises(gl.vm.UserError):
             resolve(c, t2, PAGES_ON_TIME, HOUR + 5)
-        t = json.loads(resolve(c, t2, PAGES_ON_TIME, 3 * HOUR + 1))
+        t = json.loads(resolve(c, t2, PAGES_ON_TIME, 3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1))
         self.assertEqual(t["tier1_outcome"], "UNDETERMINED")
         self.assertEqual(t["tier1_legs"]["a"]["status"], "none")
 
@@ -288,7 +290,7 @@ class FinalizeAndPaymentClaims(unittest.TestCase):
         tid = open_trade(c)
         pages = {evm_url(): evm_tx(at=HOUR), btc_url(): "Transaction not found"}
         lock_with(c, tid, URLS)
-        resolve(c, tid, pages, 3 * HOUR + DAY + 1)
+        resolve(c, tid, pages, 3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1)
         self.assertEqual(list(c.payment_claims.keys()), [f"evm:{TXA}"])
 
     def test_trade_ten_does_not_clash_with_trade_one(self):
@@ -302,7 +304,7 @@ class FinalizeAndPaymentClaims(unittest.TestCase):
         tid = open_trade(c)
         pages = {evm_url(): evm_tx(at=HOUR, frm="0x" + "99" * 20), btc_url(): btc_tx(at=2 * HOUR)}
         lock_with(c, tid, URLS)
-        t = json.loads(resolve(c, tid, pages, 3 * HOUR + 1))
+        t = json.loads(resolve(c, tid, pages, 3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1))
         self.assertEqual(t["tier1_outcome"], "BREACHED_A")
 
 

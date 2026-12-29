@@ -15,6 +15,9 @@ def seconds_of(iso_text):
     return int((dt.datetime.fromisoformat(iso_text) - BASE).total_seconds())
 
 
+RULED_AT = 4 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1
+
+
 class JuryBase(unittest.TestCase):
     PAGES = NEAR_PAGES
 
@@ -23,14 +26,14 @@ class JuryBase(unittest.TestCase):
         register_jurors(self.c, 8)
         self.tid = open_trade(self.c, grace=HOUR, stake=1000)
         lock_with(self.c, self.tid, URLS)
-        resolve(self.c, self.tid, self.PAGES, 4 * HOUR + 1)
+        resolve(self.c, self.tid, self.PAGES, RULED_AT)
         self.t = trade(self.c, self.tid)
 
     def bond(self):
         return max(1, 1000 * 2000 // 10000)
 
     def appeal(self, caller=PARTY_B, value=None, at=None):
-        set_now(at if at is not None else 4 * HOUR + 100)
+        set_now(at if at is not None else RULED_AT + 99)
         set_caller(caller)
         return result_of(call_payable(self.c, "appeal", self.bond() if value is None else value, self.tid))
 
@@ -88,14 +91,14 @@ class AppealRules(JuryBase):
         self.assertFalse(self.appeal(caller=STRANGER)["ok"])
 
     def test_appeal_after_window_refunded(self):
-        self.assertFalse(self.appeal(at=4 * HOUR + 3 * DAY)["ok"])
+        self.assertFalse(self.appeal(at=RULED_AT + TwinLeg.APPEAL_WINDOW_SECONDS + 1)["ok"])
 
     def test_not_enough_jurors_refunded(self):
         c = make_contract()
         register_jurors(c, 3)
         tid = open_trade(c, grace=HOUR)
         lock_with(c, tid, URLS)
-        resolve(c, tid, NEAR_PAGES, 4 * HOUR + 1)
+        resolve(c, tid, NEAR_PAGES, RULED_AT)
         set_caller(PARTY_B)
         r = result_of(call_payable(c, "appeal", 200, tid))
         self.assertFalse(r["ok"])
@@ -110,7 +113,7 @@ class AppealRules(JuryBase):
         age_jurors(c)
         tid = open_trade(c, grace=HOUR)
         lock_with(c, tid, URLS)
-        resolve(c, tid, NEAR_PAGES, 4 * HOUR + 1)
+        resolve(c, tid, NEAR_PAGES, RULED_AT)
         set_caller(PARTY_B)
         call_payable(c, "appeal", 200, tid)
         pool = [a.lower() for a, _ in trade(c, tid)["appeal"]["eligible_pool"]]
@@ -134,7 +137,7 @@ class AppealRules(JuryBase):
 
     def test_draw_waits_for_the_randomness_round(self):
         self.appeal()
-        set_now(4 * HOUR + 200)
+        set_now(RULED_AT + 199)
         set_caller(STRANGER)
         with patch.object(gl.nondet.web, "render", return_value="{}"):
             with self.assertRaises(gl.vm.UserError):
@@ -157,8 +160,8 @@ class AppealRules(JuryBase):
             register_jurors(c, 8)
             tid = open_trade(c, grace=HOUR)
             lock_with(c, tid, URLS)
-            resolve(c, tid, NEAR_PAGES, 4 * HOUR + 1)
-            set_now(4 * HOUR + 100)
+            resolve(c, tid, NEAR_PAGES, RULED_AT)
+            set_now(RULED_AT + 99)
             set_caller(PARTY_B)
             call_payable(c, "appeal", 200, tid)
             draw(c, tid, beacon)
@@ -387,7 +390,7 @@ class Tier2Outcomes(JuryBase):
 class StuckAppeal(JuryBase):
     def test_stuck_before_the_draw_refunds_the_bond(self):
         self.appeal()
-        set_now(4 * HOUR + 100 + 10 * DAY)
+        set_now(RULED_AT + 99 + 10 * DAY)
         set_caller(STRANGER)
         self.c.expire_stuck_appeal(self.tid)
         t = trade(self.c, self.tid)
@@ -405,7 +408,7 @@ class StuckAppeal(JuryBase):
 
     def test_not_stuck_yet_is_rejected(self):
         self.appeal()
-        set_now(4 * HOUR + 1 + TwinLeg.APPEAL_WINDOW_SECONDS + 10)
+        set_now(RULED_AT + TwinLeg.APPEAL_WINDOW_SECONDS + 10)
         set_caller(STRANGER)
         with self.assertRaises(gl.vm.UserError):
             self.c.expire_stuck_appeal(self.tid)

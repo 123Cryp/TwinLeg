@@ -7,6 +7,8 @@ from _bootstrap import *
 URLS = [evm_url(), btc_url()]
 ALT = "explorer.example.org"
 CUTOFF = 3 * HOUR
+WINDOW_END = CUTOFF + TwinLeg.EVIDENCE_WINDOW_SECONDS
+PROBE = btc_url("0" * 64)
 
 
 class HttpError(Exception):
@@ -22,32 +24,33 @@ def locked(**kw):
     return c, tid
 
 
-def outcome(c, tid, b_page, at):
-    return json.loads(resolve(c, tid, {evm_url(): evm_tx(at=HOUR), btc_url(): b_page}, at))["tier1_outcome"]
+def outcome(c, tid, b_page, at, extra=None):
+    return json.loads(resolve(c, tid, {evm_url(): evm_tx(at=HOUR), btc_url(): b_page, **(extra or {})}, at))["tier1_outcome"]
 
 
 class NonPayerCannotVoidABreach(unittest.TestCase):
     def test_link_to_a_transaction_that_does_not_exist(self):
         for page in (HttpError(404), HttpError(422), "Transaction not found", '{"message":"Not found"}'):
             c, tid = locked()
-            self.assertEqual(outcome(c, tid, page, CUTOFF + TwinLeg.EVIDENCE_GRACE_SECONDS + 1), "BREACHED_B")
+            self.assertEqual(outcome(c, tid, page, WINDOW_END + 1), "BREACHED_B")
 
     def test_status_is_read_from_a_plain_request_when_the_error_has_none(self):
         class Reply:
             status = 404
         c, tid = locked()
         with patch.object(type(gl.nondet.web), "get", lambda *a, **k: Reply(), create=True):
-            self.assertEqual(outcome(c, tid, RuntimeError("x"), CUTOFF + TwinLeg.EVIDENCE_GRACE_SECONDS + 1), "BREACHED_B")
+            self.assertEqual(outcome(c, tid, RuntimeError("x"), WINDOW_END + 1), "BREACHED_B")
 
-    def test_link_that_never_loads(self):
+    def test_link_that_never_loads_on_a_working_explorer(self):
         c, tid = locked()
-        limit = CUTOFF + TwinLeg.RESOLUTION_TIMEOUT_SECONDS
+        works = {PROBE: "Transaction not found"}
+        limit = WINDOW_END + TwinLeg.RESOLUTION_TIMEOUT_SECONDS
         with self.assertRaises(gl.vm.UserError):
-            outcome(c, tid, HttpError(500), limit)
+            outcome(c, tid, HttpError(500), limit, works)
         set_now(limit + 1)
         with self.assertRaises(gl.vm.UserError):
             c.expire_unresolved(tid)
-        self.assertEqual(outcome(c, tid, HttpError(500), limit + 1), "BREACHED_B")
+        self.assertEqual(outcome(c, tid, HttpError(500), limit + 1, works), "BREACHED_B")
 
     def test_link_to_a_huge_unrelated_transaction(self):
         outs = tuple(("tb1q" + format(i, "038d"), 5) for i in range(300))
@@ -57,7 +60,7 @@ class NonPayerCannotVoidABreach(unittest.TestCase):
         with FakeWeb({evm_url(): evm_tx(at=HOUR), btc_url(): big}):
             r = m._fetch_judge(URLS, trade(c, tid)["legs"], iso(0), 0, "t")
         self.assertTrue(m._tier1_agree(r, r))
-        self.assertEqual(outcome(c, tid, big, CUTOFF + 1), "BREACHED_B")
+        self.assertEqual(outcome(c, tid, big, WINDOW_END + 1), "BREACHED_B")
 
     def test_silence_or_one_host_with_two_required(self):
         c = make_contract()
@@ -66,21 +69,31 @@ class NonPayerCannotVoidABreach(unittest.TestCase):
         tid = open_trade(c, hosts=2, a=a, b=b)
         set_caller(PARTY_A)
         c.submit_evidence(tid, [evm_url(), evm_url(host=ALT)])
-        set_now(CUTOFF + TwinLeg.EVIDENCE_GRACE_SECONDS + 1)
+        set_now(WINDOW_END + 1)
         c.lock_evidence(tid)
         pages = {evm_url(): evm_tx(at=HOUR), evm_url(host=ALT): evm_tx(at=HOUR)}
-        t = json.loads(resolve(c, tid, pages, CUTOFF + TwinLeg.EVIDENCE_GRACE_SECONDS + 2))
+        t = json.loads(resolve(c, tid, pages, WINDOW_END + 2))
         self.assertEqual(t["tier1_outcome"], "BREACHED_B")
 
 
 class HonestPayerIsNotHurt(unittest.TestCase):
+    def test_an_explorer_that_stays_down_never_makes_a_breach(self):
+        c, tid = locked()
+        last = WINDOW_END + 2 * TwinLeg.RESOLUTION_TIMEOUT_SECONDS
+        for at in (WINDOW_END + 1, WINDOW_END + TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 1, last + 5):
+            with self.assertRaises(gl.vm.UserError):
+                outcome(c, tid, HttpError(503), at)
+        set_now(last + 6)
+        c.expire_unresolved(tid)
+        self.assertEqual(trade(c, tid)["final_outcome"], "UNDETERMINED")
+
     def test_outage_or_rate_limit_is_not_a_missing_payment(self):
         for page in ("Too many requests", "<html>Just a moment</html>", HttpError(429), HttpError(503), "", RuntimeError("x")):
             c, tid = locked()
             with self.assertRaises(gl.vm.UserError):
-                outcome(c, tid, page, CUTOFF + 60)
+                outcome(c, tid, page, WINDOW_END + 60)
             self.assertEqual(trade(c, tid)["status"], "evidence_locked")
-            self.assertEqual(outcome(c, tid, btc_tx(at=2 * HOUR), CUTOFF + 120), "COMPLETED")
+            self.assertEqual(outcome(c, tid, btc_tx(at=2 * HOUR), WINDOW_END + 120), "COMPLETED")
 
     def test_explorer_lag_right_after_the_deadline(self):
         for page in ("Transaction not found", btc_tx(confirmed=False)):

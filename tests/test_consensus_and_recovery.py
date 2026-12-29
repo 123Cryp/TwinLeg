@@ -137,7 +137,7 @@ class Recovery(unittest.TestCase):
         set_caller(STRANGER)
         with self.assertRaises(gl.vm.UserError):
             c.expire_unresolved(tid)
-        set_now(3 * HOUR + 2 * TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 10)
+        set_now(3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 2 * TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 10)
         c.expire_unresolved(tid)
         self.assertEqual(trade(c, tid)["final_outcome"], "UNDETERMINED")
         self.assertEqual(int(c.get_pending_withdrawal(PARTY_A)), 1000)

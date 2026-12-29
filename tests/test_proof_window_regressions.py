@@ -85,7 +85,7 @@ class ProofWindowIsNeverShortened(unittest.TestCase):
         set_now(HOUR + 60)
         set_caller(PARTY_A)
         c.submit_evidence(tid, [evm_url()])
-        for at in (2 * HOUR, 3 * HOUR + 1, 4 * HOUR + TwinLeg.EVIDENCE_GRACE_SECONDS):
+        for at in (2 * HOUR, 3 * HOUR + 1, 4 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS):
             set_now(at)
             with self.assertRaises(gl.vm.UserError):
                 c.lock_evidence(tid)
@@ -103,7 +103,7 @@ class ProofWindowIsNeverShortened(unittest.TestCase):
         set_now(3 * HOUR + 50 * 60)
         set_caller(PARTY_B)
         c.submit_evidence(tid, [btc_url()])
-        t = json.loads(resolve(c, tid, {evm_url(): evm_tx(at=HOUR), btc_url(): btc_tx(at=3 * HOUR + 40 * 60)}, 4 * HOUR + 1))
+        t = json.loads(resolve(c, tid, {evm_url(): evm_tx(at=HOUR), btc_url(): btc_tx(at=3 * HOUR + 40 * 60)}, 4 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1))
         self.assertEqual(t["tier1_outcome"], "PARTIAL_B_LATE")
 
     def test_no_breach_ruling_before_the_unpaid_leg_is_final(self):
@@ -111,11 +111,11 @@ class ProofWindowIsNeverShortened(unittest.TestCase):
         tid = open_trade(c, grace=HOUR)
         lock_with(c, tid, [evm_url()])
         pages = {evm_url(): evm_tx(at=HOUR)}
-        for at in (HOUR + 60, 3 * HOUR, 4 * HOUR):
+        for at in (HOUR + 60, 3 * HOUR, 4 * HOUR, 4 * HOUR + 1, 4 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS):
             with self.assertRaises(gl.vm.UserError):
                 resolve(c, tid, pages, at)
         self.assertEqual(trade(c, tid)["status"], "evidence_locked")
-        t = json.loads(resolve(c, tid, pages, 4 * HOUR + 1))
+        t = json.loads(resolve(c, tid, pages, 4 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1))
         self.assertEqual(t["tier1_outcome"], "BREACHED_B")
 
     def test_early_lock_cannot_be_turned_into_an_early_void(self):
@@ -127,7 +127,7 @@ class ProofWindowIsNeverShortened(unittest.TestCase):
         set_now(HOUR + TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 1)
         with self.assertRaises(gl.vm.UserError):
             c.expire_unresolved(tid)
-        set_now(far + HOUR + 2 * TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 1)
+        set_now(far + HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 2 * TwinLeg.RESOLUTION_TIMEOUT_SECONDS + 1)
         c.expire_unresolved(tid)
         self.assertEqual(trade(c, tid)["final_outcome"], "UNDETERMINED")
 
@@ -143,7 +143,7 @@ class ProofWindowIsNeverShortened(unittest.TestCase):
         c = make_contract()
         tid = open_trade(c)
         lock_with(c, tid, URLS)
-        resolve(c, tid, {evm_url(): evm_tx(at=HOUR), btc_url(): btc_tx(at=2 * HOUR, outs=((B_RECIPIENT, 49999),))}, 3 * HOUR + 1)
+        resolve(c, tid, {evm_url(): evm_tx(at=HOUR), btc_url(): btc_tx(at=2 * HOUR, outs=((B_RECIPIENT, 49999),))}, 3 * HOUR + TwinLeg.EVIDENCE_WINDOW_SECONDS + 1)
         ea, eb = c._eval_frozen(trade(c, tid))
         for outcome in m._admissible(ea, eb):
             self.assertIn(outcome, ("BREACHED_B", "COMPLETED"))

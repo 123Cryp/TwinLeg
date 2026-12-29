@@ -611,7 +611,7 @@ async function renderHome() {
     const events = [];
     for (const t of page) {
       events.push([t.created_at, `${t.trade_id} created: ${t.legs.a.symbol} for ${t.legs.b.symbol}`, t.trade_id]);
-      if (t.evidence_lock_at) events.push([t.evidence_lock_at, `${t.trade_id} evidence locked`, t.trade_id]);
+      if (t.evidence_snapshot) events.push([t.evidence_snapshot.locked_at, `${t.trade_id} evidence locked`, t.trade_id]);
       if (t.tier1_resolved_at && t.tier1_outcome) events.push([t.tier1_resolved_at, `${t.trade_id} outcome: ${(OUTCOMES[t.tier1_outcome] || [t.tier1_outcome])[0]}`, t.trade_id]);
       if (t.appeal) events.push([t.appeal.appealed_at, `${t.trade_id} appealed`, t.trade_id]);
     }
@@ -805,9 +805,12 @@ async function renderTrade(id) {
     if (isA) add(call("Cancel swap", "cancel_trade", [id], 0n, [["Refund", gen(t.stake_amount) + " GEN"]]));
     if (!isA && !isB) add(h("p", { class: "muted", text: "Waiting for party B to match the stake." }));
   }
-  if (S === "open") {
+  const windowOpen = t.evidence_deadline && Date.now() <= new Date(t.evidence_deadline).getTime();
+  if (S === "open" || (S === "evidence_locked" && windowOpen)) {
     if (isA || isB) add(h("div", { class: "note", text: "Pay the exact amount in one transaction. Split payments are not added together." }));
     const ta = h("textarea", { placeholder: "One explorer link per line. Up to " + cfg.max_urls_per_party + ". Use the API form, for example https://base-sepolia.blockscout.com/api/v2/transactions/0x..." });
+    add(h("div", { class: "msg info" }, h("b", { text: `Evidence window: until ${fmtTime(t.evidence_deadline)}` }),
+      h("span", { text: "Either party may add links until then, up to " + cfg.max_urls_per_party + " each. The other party cannot shorten it." })));
     if (isA || isB) {
       add(h("label", null, "Your evidence links", ta));
       add(actionBtn("Submit evidence", async () => {
@@ -817,12 +820,12 @@ async function renderTrade(id) {
         if (r) renderTrade(id);
       }, "primary"));
     }
-    add(call("Lock evidence", "lock_evidence", [id], 0n));
-    add(call("Close as undetermined (no evidence in time)", "expire_unevidenced", [id], 0n));
+    if (S === "open" && !windowOpen && urls.length) add(call("Lock evidence", "lock_evidence", [id], 0n));
+    if (S === "open" && !windowOpen && !urls.length) add(call("Close as undetermined (no evidence in time)", "expire_unevidenced", [id], 0n));
   }
   if (S === "evidence_locked") {
     add(call("Resolve with validators", "resolve_tier1", [id], 0n));
-    add(h("div", { class: "note", text: "Resolution waits until both legs are final: proven, or past deadline plus grace." }));
+    add(h("div", { class: "note", text: `If both legs are proven on time, this can be resolved now. Any other outcome waits until ${fmtTime(t.evidence_deadline)}. If an explorer is down, no ruling is made.` }));
     add(call("Expire if never resolved", "expire_unresolved", [id], 0n));
   }
   if (S === "tier1_resolved") {
