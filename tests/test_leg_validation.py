@@ -48,8 +48,8 @@ class LegValidation(unittest.TestCase):
                 validate(recipient=rec)
 
     def test_btc_recipient_formats(self):
-        validate_b(recipient="1BoatSLRHtKNngkdXEeobR76b53LETtpyT")
-        validate_b(recipient="bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq")
+        validate_b(recipient="1BoatSLRHtKNngkdXEeobR76b53LETtpyT", payer="", explorers=["mempool.space"])
+        validate_b(recipient="bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", payer="", explorers=["mempool.space"])
         with self.assertRaises(ValueError):
             validate_b(recipient="0x" + "11" * 20)
 
@@ -121,7 +121,7 @@ class LegValidation(unittest.TestCase):
             validate(explorers=["x.example.com/signet"])
 
     def test_btc_prefix_must_be_a_known_network(self):
-        validate_b(explorers=["mempool.space"])
+        validate_b(recipient=btc_addr(2, "bc"), payer="", explorers=["mempool.space"])
         validate_b(explorers=["mempool.space/testnet4"])
         with self.assertRaises(ValueError):
             validate_b(explorers=["mempool.space/evil"])

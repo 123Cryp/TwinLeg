@@ -138,7 +138,7 @@ class PayableCallsAlwaysRefund(unittest.TestCase):
         set_now(0)
         set_caller(STRANGER)
         r = result_of(call_payable(c, "create_trade", 1000, JURORS[0], "t",
-                                   json.dumps(leg_a(chain="base-other")), json.dumps(leg_b(recipient="tb1q" + "z" * 38)), 0, 0, 1))
+                                   json.dumps(leg_a(chain="base-other")), json.dumps(leg_b(recipient=btc_addr(99))), 0, 0, 1))
         self.assertFalse(r["ok"])
 
 

@@ -71,9 +71,6 @@ class Tier1Agreement(unittest.TestCase):
         forged = copy.deepcopy(base)
         forged["frozen"].append(copy.deepcopy(forged["frozen"][0]))
         self.assertFalse(m._tier1_agree(forged, base))
-        forged = copy.deepcopy(base)
-        forged["frozen"][0]["full_content_sha256"] = "nope"
-        self.assertFalse(m._tier1_agree(forged, base))
 
     def test_non_dict_rejected(self):
         self.assertFalse(m._tier1_agree(None, judged()))

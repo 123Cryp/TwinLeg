@@ -128,7 +128,7 @@ class GatherPages(unittest.TestCase):
         a = self.gather({evm_url(): evm_tx(confirmations=1)}, [evm_url()])
         b = self.gather({evm_url(): evm_tx(confirmations=2)}, [evm_url()])
         self.assertEqual(m._manifest(a), m._manifest(b))
-        self.assertNotEqual(a[0]["full_content_sha256"], b[0]["full_content_sha256"])
+        self.assertEqual(m._evidence_root(a), m._evidence_root(b))
 
     def test_fetch_error_marks_failed(self):
         p = self.gather({evm_url(): RuntimeError("down")}, [evm_url()])[0]

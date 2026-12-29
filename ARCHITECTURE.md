@@ -72,7 +72,7 @@ Finality (the no-early-escape rule): a leg is final when it is proven, or when i
 
 Inside the non-deterministic block each validator fetches every locked URL, freezes it and evaluates both legs with no claims. Everything is caught inside the block and returned as values. Validators must agree exactly on: the fetch-failure flag, the status of both legs (with the proving transaction keys), and the evidence manifest `[url, excerpt_sha256, tx facts, failed]` of every page. They also check that the leader's stored pages are exactly the pages its manifest describes. The model's short note is the only field allowed to differ.
 
-A page is frozen as its canonical parsed facts (success, time, and only the transfers to a leg's recipient), not the raw JSON. Volatile fields such as a confirmation counter cannot break consensus, and a link to a huge unrelated transaction cannot exceed the size validators accept. The hash of each whole page is kept in the evidence root for audit only.
+A page is frozen as its canonical parsed facts (success, time, and only the transfers to a leg's recipient), not the raw JSON. Volatile fields such as a confirmation counter cannot break consensus, and a link to a huge unrelated transaction cannot exceed the size validators accept. Only what every validator reproduced is stored and covered by the evidence root.
 
 Each page ends in one of three states:
 
@@ -119,6 +119,8 @@ Every deadline check goes through `_now_utc()`, which reads `gl.message_raw["dat
 ## 8. Known limitations
 
 - The contract cannot know who controls an address. Party B must check that leg A's recipient is an address B controls, and party A the same for leg B. The app asks for this confirmation at acceptance.
+- A recipient that is a contract which rejects payments cannot be paid, and its payer would be in breach. Bitcoin addresses are checked (checksum and network), but the contract cannot tell what an EVM address does; accept only ordinary wallets.
+- An appeal whose jury nobody draws ends after the timeout with the bond returned. Anyone can call `draw_jury`, so the other party can prevent that delay.
 - One live swap per recipient and asset, across all chains. A market maker reusing one deposit address must finish one swap before opening the next, or use a new address. Someone who opens a swap on a recipient first can block that recipient for others until their swap ends; the blocked party is refunded and can use another address.
 - Party B must accept at least 30 minutes before party A's deadline, so it cannot accept in the last second and leave party A no time to pay. Party A is not notified by the contract; for a Bitcoin leg A choose a much longer deadline, since a block can take longer than 30 minutes.
 - A leg must be paid in one transaction. Partial payments are not added together: two halves each fall under the 99% floor, so the leg counts as unpaid and there is nothing to appeal.

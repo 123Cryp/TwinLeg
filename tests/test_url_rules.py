@@ -57,7 +57,7 @@ class UrlRules(unittest.TestCase):
         self.assertEqual(self.txid(btc_url(prefix="/signet"), "b"), TXB)
 
     def test_btc_mainnet_has_no_prefix(self):
-        leg = m._validate_leg(json.dumps(leg_b(explorers=["mempool.space"])), None, "b")
+        leg = m._validate_leg(json.dumps(leg_b(recipient=btc_addr(2, "bc"), payer="", explorers=["mempool.space"])), None, "b")
         self.assertEqual(m._url_txid(btc_url(prefix=""), leg), TXB)
         self.assertEqual(m._url_txid(btc_url(prefix="/signet"), leg), "")
 

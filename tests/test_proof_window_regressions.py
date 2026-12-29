@@ -19,7 +19,7 @@ class LookAlikeTrade(unittest.TestCase):
     def test_a_stranger_cannot_open_a_trade_on_an_open_trades_recipient(self):
         c = make_contract()
         open_trade(c)
-        r = create_as(c, ATTACKER_A, ATTACKER_B, leg_a(), leg_b(recipient="tb1q" + "z" * 38))
+        r = create_as(c, ATTACKER_A, ATTACKER_B, leg_a(), leg_b(recipient=btc_addr(99)))
         self.assertFalse(r["ok"])
         self.assertIn("fresh receiving address", r["error"])
         self.assertEqual(r["refunded"], "1000")
@@ -34,13 +34,13 @@ class LookAlikeTrade(unittest.TestCase):
     def test_a_different_amount_does_not_get_around_it(self):
         c = make_contract()
         open_trade(c)
-        r = create_as(c, ATTACKER_A, ATTACKER_B, leg_a(amount="999"), leg_b(recipient="tb1q" + "z" * 38))
+        r = create_as(c, ATTACKER_A, ATTACKER_B, leg_a(amount="999"), leg_b(recipient=btc_addr(99)))
         self.assertFalse(r["ok"])
 
     def test_the_real_payment_still_proves_the_real_trade(self):
         c = make_contract()
         tid = open_trade(c)
-        create_as(c, ATTACKER_A, ATTACKER_B, leg_a(), leg_b(recipient="tb1q" + "z" * 38))
+        create_as(c, ATTACKER_A, ATTACKER_B, leg_a(), leg_b(recipient=btc_addr(99)))
         lock_with(c, tid, URLS)
         t = json.loads(resolve(c, tid, ON_TIME, HOUR))
         self.assertEqual(t["tier1_outcome"], "COMPLETED")

@@ -68,13 +68,54 @@ def _norm_addr(kind, value) -> str:
     return text.lower() if text.lower().startswith(("bc1", "tb1")) else text
 
 
+BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _btc_network(value) -> str:
+    """"main" or "test" for a Bitcoin address with a correct checksum, else
+    "". A leg whose recipient cannot be paid would put its payer in breach,
+    so a typo or an invented address must not get into a trade."""
+    text = str(value or "").strip()
+    low = text.lower()
+    if low.startswith(("bc1", "tb1")):
+        data = [BECH32.find(ch) for ch in low[3:]]
+        if text not in (low, text.upper()) or len(low) > 90 or len(data) < 8 or min(data) < 0:
+            return ""
+        check = 1
+        for v in [3, 3, 0, ord(low[0]) & 31, ord(low[1]) & 31] + data:
+            top = check >> 25
+            check = ((check & 0x1FFFFFF) << 5) ^ v
+            for bit, gen in enumerate((0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)):
+                check ^= gen if (top >> bit) & 1 else 0
+        version, words = data[0], len(data) - 7
+        size = words * 5 // 8
+        pad = words * 5 % 8
+        if version > 16 or pad > 4 or (pad and data[-7] & ((1 << pad) - 1)) or not 2 <= size <= 40:
+            return ""
+        if version == 0 and size not in (20, 32):
+            return ""
+        if check != (1 if version == 0 else 0x2BC830A3):
+            return ""
+        return "main" if low[0] == "b" else "test"
+    if not 26 <= len(text) <= 35 or any(ch not in BASE58 for ch in text):
+        return ""
+    number = 0
+    for ch in text:
+        number = number * 58 + BASE58.index(ch)
+    if number >> 200:
+        return ""
+    raw = number.to_bytes(25, "big")
+    if hashlib.sha256(hashlib.sha256(raw[:21]).digest()).digest()[:4] != raw[21:]:
+        return ""
+    return {0x00: "main", 0x05: "main", 0x6F: "test", 0xC4: "test"}.get(raw[0], "")
+
+
 def _valid_addr(kind, value) -> bool:
     text = str(value or "").strip()
     if kind == EVM:
-        return re.fullmatch(r"0x[0-9a-fA-F]{40}", text) is not None
-    if text.lower().startswith(("bc1", "tb1")):
-        return re.fullmatch(r"(?:bc1|tb1)[a-z0-9]{11,87}", text.lower()) is not None
-    return re.fullmatch(r"[13mn2][a-km-zA-HJ-NP-Z1-9]{25,39}", text) is not None
+        return re.fullmatch(r"0x[0-9a-fA-F]{40}", text) is not None and int(text, 16) > 0
+    return bool(_btc_network(text))
 
 
 def _raw_int(value) -> str:
@@ -324,6 +365,10 @@ def _validate_leg(raw, now, label):
         explorers.append(text)
     if len(explorers) > 3:
         raise ValueError(f"{label}.explorers must list at most 3 explorers")
+    if kind == BTC:
+        networks = {"test" if _explorer_entry(e)[1] else "main" for e in explorers}
+        if any(networks != {_btc_network(addr)} for addr in (recipient, payer) if addr):
+            raise ValueError(f"{label}: the Bitcoin addresses and the explorers are not on the same network")
     registrable = [_registrable(_explorer_entry(e)[0]) for e in explorers]
     if len(set(registrable)) != len(registrable):
         raise ValueError(f"{label}.explorers lists two hosts of the same registrable domain")
@@ -429,7 +474,6 @@ def _gather_pages(urls, legs):
         pages.append({
             "url": url,
             "excerpt_sha256": hashlib.sha256(excerpt.encode("utf-8", "ignore")).hexdigest(),
-            "full_content_sha256": hashlib.sha256(content.encode("utf-8", "ignore")).hexdigest(),
             "tx": tx,
             "failed": tx is None and state != "absent",
             "content": excerpt,
@@ -470,16 +514,12 @@ def _frozen_consistent(result):
             return False
         if hashlib.sha256(content.encode("utf-8", "ignore")).hexdigest() != page.get("excerpt_sha256"):
             return False
-        if not re.fullmatch(r"[0-9a-f]{64}", str(page.get("full_content_sha256", ""))):
-            return False
     return True
 
 
 def _evidence_root(pages):
-    return hashlib.sha256(json.dumps(
-        {"manifest": _manifest(pages), "full": [p.get("full_content_sha256", "") for p in pages]},
-        sort_keys=True,
-    ).encode()).hexdigest()
+    """Covers exactly what every validator reproduced, nothing else."""
+    return hashlib.sha256(json.dumps({"manifest": _manifest(pages)}, sort_keys=True).encode()).hexdigest()
 
 
 def _frozen_intact(pages, root):
@@ -1224,8 +1264,7 @@ class TwinLeg(gl.Contract):
 
         result = gl.vm.run_nondet_unsafe(_leader, _validator)
         frozen = [
-            {"url": str(p.get("url", ""))[:300], "excerpt_sha256": str(p.get("excerpt_sha256", ""))[:64],
-             "full_content_sha256": str(p.get("full_content_sha256", ""))[:64], "tx": p.get("tx"),
+            {"url": str(p.get("url", ""))[:300], "excerpt_sha256": str(p.get("excerpt_sha256", ""))[:64], "tx": p.get("tx"),
              "failed": bool(p.get("failed")), "content": str(p.get("content", ""))[:6000]}
             for p in (result.get("frozen") or [])
         ][:8]
@@ -2005,7 +2044,9 @@ class TwinLeg(gl.Contract):
 
     @gl.public.view
     def get_stats(self) -> str:
-        """Counts for the front page, computed from the stored trades."""
+        """Counts for the front page, computed from the stored trades.
+        `staked_wei` is every stake ever put up; `get_accounting` has what
+        is in escrow now."""
         counts = {"trades": 0, "active": 0, "finalized": 0, "cancelled": 0, "appealed": 0}
         outcomes = {name: 0 for name in VALID_OUTCOMES}
         staked = 0

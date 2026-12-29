@@ -40,10 +40,25 @@ JURORS = ["0x" + hex(0xa0 + i)[2:].rjust(2, "0") * 20 for i in range(12)]
 
 # leg A: party A pays on an EVM chain; leg B: party B pays on Bitcoin signet
 A_PAYER = "0x" + "a1" * 20
+def btc_addr(seed, hrp="tb"):
+    """A segwit v0 address with a correct checksum, for any small integer."""
+    chars = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    bits = int.from_bytes(seed.to_bytes(20, "big"), "big")
+    data = [0] + [(bits >> (155 - 5 * i)) & 31 for i in range(32)]
+    check = 1
+    for v in [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + data + [0] * 6:
+        top = check >> 25
+        check = ((check & 0x1FFFFFF) << 5) ^ v
+        for bit, gen in enumerate((0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)):
+            check ^= gen if (top >> bit) & 1 else 0
+    check ^= 1
+    return hrp + "1" + "".join(chars[v] for v in data + [(check >> (25 - 5 * i)) & 31 for i in range(6)])
+
+
 A_RECIPIENT = "0x" + "b2" * 20
 USDT = "0x" + "dd" * 20
-B_PAYER = "tb1q" + "p" * 38
-B_RECIPIENT = "tb1q" + "r" * 38
+B_PAYER = btc_addr(1)
+B_RECIPIENT = btc_addr(2)
 EVM_HOST = "base-sepolia.blockscout.com"
 BTC_EXPLORER = "mempool.space/signet"
 TXA = "0x" + "e1" * 32
@@ -96,7 +111,7 @@ def leg_b(**over):
 
 def fresh_legs(i):
     """Legs with their own recipients, for tests that keep several trades open."""
-    return leg_a(recipient="0x" + format(0x100 + i, "x").rjust(40, "c")), leg_b(recipient="tb1q" + ("q" * 37) + "acdefghjklm"[i % 11])
+    return leg_a(recipient="0x" + format(0x100 + i, "x").rjust(40, "c")), leg_b(recipient=btc_addr(100 + i))
 
 
 def evm_url(txid=TXA, host=EVM_HOST):

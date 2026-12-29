@@ -606,7 +606,7 @@ async function renderHome() {
     clear(stats).append(
       cell(s.trades, "Swaps", `${s.active} active`, "info"),
       cell(s.finalized, "Finalized", `${s.cancelled} cancelled`, "ok"),
-      cell(gen(s.staked_wei), "GEN staked", `${s.appealed} appealed`, "warn"),
+      cell(gen(s.staked_wei), "GEN staked, all time", `${s.appealed} appealed`, "warn"),
       cell(s.jurors, "Jurors", "staked pool", "neutral"));
     const events = [];
     for (const t of page) {
@@ -793,7 +793,7 @@ async function renderTrade(id) {
         ? `The limit was ${fmtTime(until)}. ${isA ? "Cancel the swap to get your stake back." : "Party A can cancel this swap and create a new one. Do not send the stake."}`
         : `After that the contract refuses the stake and credits it back, because party A needs at least ${minutesText(cfg.accept_lead_seconds)} to pay leg A.` })));
     if (isB && !closed) {
-      add(h("div", { class: "note", text: "Before accepting, check that the leg A recipient is your own address (you receive leg A) and that the leg B recipient belongs to party A." }));
+      add(h("div", { class: "note", text: "Before accepting, check that the leg A recipient is your own address (you receive leg A) and that the leg B recipient is an ordinary wallet of party A. If it is a contract that rejects payments, you cannot pay and would be in breach." }));
       add(actionBtn("Match stake and accept", async () => {
         if (Date.now() > acceptUntil(t, cfg).getTime()) { renderTrade(id); return; }
         const r = await sendTx(out, "Match stake and accept", "accept_trade", [id], BigInt(t.stake_amount), { confirm: { title: "Match stake and accept", rows: [
