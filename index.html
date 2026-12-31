@@ -596,7 +596,7 @@ async function renderHome() {
       ...[["Anchor", "Both legs are recorded at creation: chain, recipient, token, exact amount and deadline."],
           ["Pay", "Each party pays on its own chain and submits explorer links."],
           ["Prove", "Validators read the records and derive each leg in code. Both must agree exactly."],
-          ["Settle", "On-time pays out at once. A bad outcome can be appealed to a staked jury."]].map(([a, b], i) =>
+          ["Settle", "After the ruling there is a 2-day window to appeal to a staked jury. Then the stakes are credited for withdrawal."]].map(([a, b], i) =>
         h("div", { class: "step" }, h("div", { class: "num", text: String(i + 1) }), h("h3", { text: a }), h("div", { class: "sec", text: b }))))));
   v.appendChild(h("section", { class: "stack" }, h("div", { class: "row" }, h("h2", { text: "Latest swaps" }), h("button", { class: "btn sm", onclick: renderHome }, "Refresh")), latest));
   latest.appendChild(h("div", { class: "empty" }, h("span", { class: "spin" }), "Loading"));
