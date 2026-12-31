@@ -25,6 +25,7 @@ Outcomes: `COMPLETED`, `PARTIAL_A_LATE`, `PARTIAL_B_LATE`, `PARTIAL_BOTH_LATE`, 
 | `tools/make_deploy.py` | builds both deploy files from `contract.py` (`--check` verifies they are current) |
 | `index.html` | the app, one file, no build step |
 | `tests/` | offline unit tests against a stub of the `genlayer` SDK |
+| `TEST_REPORT.md` | live GenLayer Studio runs and offline test results |
 | `ARCHITECTURE.md` | design, hardening notes and disclosed limitations |
 | `.github/workflows/` | offline test workflow and the zip-unpack helper |
 
@@ -46,7 +47,11 @@ No package install is needed. The suite covers leg validation, URL rules, both r
 
 ## Deployment
 
-Contract address: set after deployment (see `DEFAULT_CONTRACT_ADDRESS` in `index.html`). The app also accepts `?contract=0x...`.
+Contract (GenLayer Studio): [`0xAF2ed3F688F1fd7B9f2b253CED0C573afD867c71`](https://explorer-studio.genlayer.com/address/0xAF2ed3F688F1fd7B9f2b253CED0C573afD867c71), deployed from `contract_deploy.py`.
+
+App: https://123cryp.github.io/TwinLeg/ (uses this contract by default; `?contract=0x...` selects another one).
+
+What was run live and what was only tested offline is listed in [TEST_REPORT.md](TEST_REPORT.md).
 
 ## License
 
